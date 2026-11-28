@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\User;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
 {
@@ -15,11 +16,18 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
+        if (!app()->environment(['local', 'testing'])) {
+            return;
+        }
 
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
+        User::query()->updateOrCreate(
+            ['email' => env('SEED_ADMIN_EMAIL', 'admin@placasegura.test')],
+            [
+                'nombre' => 'Administrador de prueba',
+                'password' => Hash::make(env('SEED_ADMIN_PASSWORD', 'Cambiar123!')),
+                'rol' => 'administrador',
+                'activo' => true,
+            ],
+        );
     }
 }

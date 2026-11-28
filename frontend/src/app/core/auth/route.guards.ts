@@ -17,6 +17,6 @@ export const roleGuard: CanActivateFn = route => {
   return inject(AUTH_SERVICE).currentUser().pipe(
     map(user => user && (!allowedRoles?.length || allowedRoles.includes(user.rol))
       ? true
-      : router.createUrlTree(['/login'])),
+      : router.createUrlTree(user ? ['/dashboard'] : ['/login'])),
   );
 };
