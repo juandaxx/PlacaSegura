@@ -38,6 +38,8 @@ class ResultadoAccesoResource extends JsonResource
                 'id' => $cobro->id,
                 'valor' => Dinero::aNumero($cobro->valor),
                 'estado' => $cobro->estado->value,
+                'franja' => $cobro->tarifa->franja->value,
+                'tarifa_tipo_vehiculo' => $cobro->tarifa->tipoVehiculo,
             ],
         ];
     }

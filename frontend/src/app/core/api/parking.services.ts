@@ -1,8 +1,22 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { InjectionToken, Provider, inject } from '@angular/core';
-import { BehaviorSubject, Observable, catchError, map, of, tap } from 'rxjs';
-import { environment } from '../../../environments/environment';
+import { BehaviorSubject, Observable, map, of } from 'rxjs';
 import { Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
+import { environment } from '../../../environments/environment';
+
+export interface LaneSite { readonly id: number; readonly nombre: string; }
+export interface LaneOption { readonly id: number; readonly sede_id: number; readonly nombre: string; readonly tipo: 'entrada'; }
+export interface LaneOperator { readonly id: number; readonly nombre: string; readonly rol: 'operador'; }
+export interface EntryReading { readonly placa: string; readonly confianza: number; readonly sede_id: number; readonly carril_id: number; }
+export interface EntryResult {
+  readonly evento_id: number;
+  readonly barrera: 'abierta' | 'cerrada';
+  readonly motivo: string;
+  readonly placa: string;
+  readonly tipo_vehiculo: string;
+  readonly lectura_manual: boolean;
+  readonly cobro: { readonly id: number; readonly valor: number; readonly estado: string; readonly franja: string; readonly tarifa_tipo_vehiculo: string } | null;
+}
 
 export interface AuthCredentials { readonly email: string; readonly password: string; }
 export interface AuthService {
@@ -13,12 +27,18 @@ export interface AuthService {
 export interface LaneService {
   latestEvent(lane: 'entrada' | 'salida'): Observable<EventoCarril>;
   barrierState(lane: 'entrada' | 'salida'): Observable<EstadoBarrera>;
+  sites(): Observable<LaneSite[]>;
+  lanes(siteId: number): Observable<LaneOption[]>;
+  operators(): Observable<LaneOperator[]>;
+  registerEntry(reading: EntryReading): Observable<EntryResult>;
+  confirmManual(eventId: number, plate: string, operatorId: number): Observable<EntryResult>;
 }
 export interface ParkingCapacityService { getCapacity(): Observable<Cupo[]>; }
 export interface PaymentService { pendingCharge(plate: string): Observable<Cobro | null>; }
 
 export const AUTH_SERVICE = new InjectionToken<AuthService>('AUTH_SERVICE');
 export const LANE_SERVICE = new InjectionToken<LaneService>('LANE_SERVICE');
+export const ENTRY_LANE_SERVICE = new InjectionToken<LaneService>('ENTRY_LANE_SERVICE');
 export const PARKING_CAPACITY_SERVICE = new InjectionToken<ParkingCapacityService>('PARKING_CAPACITY_SERVICE');
 export const PAYMENT_SERVICE = new InjectionToken<PaymentService>('PAYMENT_SERVICE');
 
@@ -76,6 +96,18 @@ export class HttpAuthService implements AuthService {
 }
 
 export class MockLaneService implements LaneService {
+  sites(): Observable<LaneSite[]> { return of([{ id: 1, nombre: 'Sede de demostración' }]); }
+  lanes(siteId: number): Observable<LaneOption[]> { return of([{ id: 1, sede_id: siteId, nombre: 'Carril de entrada 1', tipo: 'entrada' }]); }
+  operators(): Observable<LaneOperator[]> { return of([{ id: 1, nombre: 'Operador de demostración', rol: 'operador' }]); }
+  registerEntry(reading: EntryReading): Observable<EntryResult> {
+    return of({ evento_id: Date.now(), barrera: 'abierta', motivo: 'ok', placa: reading.placa,
+      tipo_vehiculo: /^[A-Z]{3}\d{3}$/.test(reading.placa) ? 'carro' : 'moto', lectura_manual: false,
+      cobro: { id: Date.now(), valor: 5000, estado: 'pendiente', franja: 'diurna', tarifa_tipo_vehiculo: 'carro' } });
+  }
+  confirmManual(eventId: number, plate: string, _operatorId: number): Observable<EntryResult> {
+    return of({ evento_id: eventId, barrera: 'abierta', motivo: 'OK', placa: plate,
+      tipo_vehiculo: /^[A-Z]{3}\d{3}$/.test(plate) ? 'carro' : 'moto', lectura_manual: true, cobro: null });
+  }
   latestEvent(lane: 'entrada' | 'salida'): Observable<EventoCarril> {
     return of({
       id: 'demo-event-1', tipo: lane, fecha: '2026-11-20T08:30:00-05:00', placa: 'ABC123',
@@ -88,8 +120,31 @@ export class MockLaneService implements LaneService {
   }
 }
 export class HttpLaneService implements LaneService {
-  latestEvent(lane: 'entrada' | 'salida'): Observable<EventoCarril> { return of({ id: '', tipo: lane, fecha: '', placa: '' }); }
-  barrierState(_lane: 'entrada' | 'salida'): Observable<EstadoBarrera> { return of({ abierta: false }); }
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = environment.apiUrl;
+
+  sites(): Observable<LaneSite[]> {
+    return this.http.get<{ sedes: LaneSite[] }>(`${this.apiUrl}/dashboard/sedes`).pipe(map(response => response.sedes));
+  }
+  lanes(siteId: number): Observable<LaneOption[]> {
+    const params = new HttpParams().set('sede_id', siteId).set('tipo', 'entrada');
+    return this.http.get<LaneOption[]>(`${this.apiUrl}/carriles`, { params });
+  }
+  operators(): Observable<LaneOperator[]> {
+    return this.http.get<LaneOperator[]>(`${this.apiUrl}/operadores`);
+  }
+  registerEntry(reading: EntryReading): Observable<EntryResult> {
+    return this.http.post<EntryResult>(`${this.apiUrl}/accesos/ingreso`, reading);
+  }
+  confirmManual(eventId: number, plate: string, operatorId: number): Observable<EntryResult> {
+    return this.http.patch<EntryResult>(`${this.apiUrl}/eventos/${eventId}/placa`, { placa: plate, usuario_id: operatorId });
+  }
+  latestEvent(lane: 'entrada' | 'salida'): Observable<EventoCarril> {
+    return of({ id: '', tipo: lane, fecha: '', placa: '' });
+  }
+  barrierState(_lane: 'entrada' | 'salida'): Observable<EstadoBarrera> { // TODO: conectar con el estado del controlador de barrera.
+    return of({ abierta: false });
+  }
 }
 export class MockParkingCapacityService implements ParkingCapacityService {
   getCapacity(): Observable<Cupo[]> { return of([{ tipo: 'carro', disponibles: 12, total: 40 }, { tipo: 'moto', disponibles: 8, total: 24 }]); }
@@ -107,12 +162,14 @@ export class HttpPaymentService implements PaymentService {
 export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: MockAuthService },
   { provide: LANE_SERVICE, useClass: MockLaneService },
+  { provide: ENTRY_LANE_SERVICE, useClass: HttpLaneService },
   { provide: PARKING_CAPACITY_SERVICE, useClass: MockParkingCapacityService },
   { provide: PAYMENT_SERVICE, useClass: MockPaymentService },
 ];
 export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: HttpAuthService },
   { provide: LANE_SERVICE, useClass: HttpLaneService },
+  { provide: ENTRY_LANE_SERVICE, useClass: HttpLaneService },
   { provide: PARKING_CAPACITY_SERVICE, useClass: HttpParkingCapacityService },
   { provide: PAYMENT_SERVICE, useClass: HttpPaymentService },
 ];

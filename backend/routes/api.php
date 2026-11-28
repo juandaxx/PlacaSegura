@@ -9,6 +9,8 @@ use App\Http\Controllers\Api\EventoController;
 use App\Http\Controllers\Api\FranjaController;
 use App\Http\Controllers\Api\PagoController;
 use App\Http\Controllers\Api\TarifaController;
+use App\Http\Controllers\Api\CarrilController;
+use App\Http\Controllers\Api\OperadorController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
@@ -21,6 +23,8 @@ Route::middleware('auth.token')->group(function (): void {
 Route::post('/accesos/ingreso', [AccesoController::class, 'ingreso']);
 Route::post('/accesos/salida', [AccesoController::class, 'salida']);
 Route::patch('/eventos/{evento}/placa', [EventoController::class, 'validarPlaca'])->whereNumber('evento');
+Route::get('/carriles', [CarrilController::class, 'index']);
+Route::get('/operadores', [OperadorController::class, 'index']);
 
 // F-07 / F-09 Eventos y cupos (consulta: ambos roles; definir cupos: administrador)
 Route::get('/eventos', [EventoController::class, 'index']);
