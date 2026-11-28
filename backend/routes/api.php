@@ -6,12 +6,16 @@ use App\Http\Controllers\Api\CobroController;
 use App\Http\Controllers\Api\EventoController;
 use App\Http\Controllers\Api\PagoController;
 use App\Http\Controllers\Api\TarifaController;
+use App\Http\Controllers\Api\CarrilController;
+use App\Http\Controllers\Api\OperadorController;
 use Illuminate\Support\Facades\Route;
 
 // F-01, F-02, F-05, F-06, F-07 Carril de entrada y salida (operador)
 Route::post('/accesos/ingreso', [AccesoController::class, 'ingreso']);
 Route::post('/accesos/salida', [AccesoController::class, 'salida']);
 Route::patch('/eventos/{evento}/placa', [EventoController::class, 'validarPlaca'])->whereNumber('evento');
+Route::get('/carriles', [CarrilController::class, 'index']);
+Route::get('/operadores', [OperadorController::class, 'index']);
 
 // F-03 / F-09 Cobros (consulta: ambos roles; anular: administrador)
 Route::get('/cobros', [CobroController::class, 'index']);
