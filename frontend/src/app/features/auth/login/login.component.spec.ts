@@ -13,7 +13,7 @@ describe('LoginComponent', () => {
     const fixture = TestBed.createComponent(LoginComponent);
     fixture.detectChanges();
     const element = fixture.nativeElement as HTMLElement;
-    expect(element.querySelector('label[for="username"]')).toBeTruthy();
+    expect(element.querySelector('label[for="email"]')).toBeTruthy();
     expect(element.querySelector('label[for="password"]')).toBeTruthy();
     expect(element.querySelector('button[type="submit"]')?.textContent).toContain('Ingresar');
   });
@@ -28,7 +28,7 @@ describe('LoginComponent', () => {
     fixture.detectChanges();
     (fixture.nativeElement as HTMLElement).querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     fixture.detectChanges();
-    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Ingresa tu usuario.');
+    expect((fixture.nativeElement as HTMLElement).textContent).toContain('Ingresa un correo válido.');
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('La contraseña debe tener al menos 6 caracteres.');
   });
 });

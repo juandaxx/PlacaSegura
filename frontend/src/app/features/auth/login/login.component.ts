@@ -1,7 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router } from '@angular/router';
-import { take } from 'rxjs';
+import { ActivatedRoute, Router } from '@angular/router';
+import { finalize, take, timeout } from 'rxjs';
 import { AUTH_SERVICE } from '../../../core/api/parking.services';
 
 @Component({
@@ -61,11 +61,11 @@ import { AUTH_SERVICE } from '../../../core/api/parking.services';
 
             <form class="space-y-5" [formGroup]="form" (ngSubmit)="submit()" novalidate>
               <div>
-                <label for="username" class="mb-2 block text-sm font-medium text-ink">Usuario</label>
-                <input id="username" type="text" formControlName="username" autocomplete="username" placeholder="Ingresa tu usuario"
-                  [attr.aria-invalid]="usernameInvalid" [attr.aria-describedby]="usernameInvalid ? 'username-error' : null"
+                <label for="email" class="mb-2 block text-sm font-medium text-ink">Correo electrónico</label>
+                <input id="email" type="email" formControlName="email" autocomplete="username" placeholder="Ingresa tu correo"
+                  [attr.aria-invalid]="emailInvalid" [attr.aria-describedby]="emailInvalid ? 'email-error' : null"
                   class="w-full rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink placeholder:text-slate-400 transition focus:border-primary focus:outline-none focus:ring-4 focus:ring-blue-100" />
-                @if (usernameInvalid) { <p id="username-error" class="mt-1.5 text-xs font-medium text-danger">Ingresa tu usuario.</p> }
+                @if (emailInvalid) { <p id="email-error" class="mt-1.5 text-xs font-medium text-danger">Ingresa un correo válido.</p> }
               </div>
 
               <div>
@@ -96,16 +96,17 @@ export class LoginComponent {
   private readonly formBuilder = inject(FormBuilder);
   private readonly authService = inject(AUTH_SERVICE);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
 
   protected readonly form = this.formBuilder.nonNullable.group({
-    username: ['', Validators.required],
+    email: ['', [Validators.required, Validators.email]],
     password: ['', [Validators.required, Validators.minLength(6)]],
   });
   protected readonly isSubmitting = signal(false);
   protected readonly errorMessage = signal('');
 
-  protected get usernameInvalid(): boolean {
-    return this.form.controls.username.invalid && this.form.controls.username.touched;
+  protected get emailInvalid(): boolean {
+    return this.form.controls.email.invalid && this.form.controls.email.touched;
   }
 
   protected get passwordInvalid(): boolean {
@@ -118,17 +119,37 @@ export class LoginComponent {
     if (this.form.invalid) return;
 
     this.isSubmitting.set(true);
-    this.authService.signIn(this.form.getRawValue()).pipe(take(1)).subscribe({
+    this.authService.signIn(this.form.getRawValue()).pipe(
+      take(1),
+      timeout({ first: 12000 }),
+      finalize(() => this.isSubmitting.set(false)),
+    ).subscribe({
       next: user => {
-        this.isSubmitting.set(false);
         if (!user) {
           this.errorMessage.set('No fue posible iniciar sesión con esos datos.');
           return;
         }
-        void this.router.navigateByUrl('/dashboard');
+        const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl');
+        const destination = returnUrl?.startsWith('/') && !returnUrl.startsWith('//') ? returnUrl : '/dashboard';
+        void this.router.navigateByUrl(destination);
       },
-      error: () => {
-        this.isSubmitting.set(false);
+      error: error => {
+        if (error?.name === 'TimeoutError') {
+          this.errorMessage.set('El servidor no respondió en 12 segundos. Verifica que Laravel esté iniciado y vuelve a intentar.');
+          return;
+        }
+        if (error?.status === 401) {
+          this.errorMessage.set('Correo o contraseña incorrectos, o el usuario está inactivo.');
+          return;
+        }
+        if (error?.status === 429) {
+          this.errorMessage.set('Demasiados intentos. Espera un minuto antes de volver a ingresar.');
+          return;
+        }
+        if (error?.status === 0) {
+          this.errorMessage.set('No se pudo conectar con Laravel. Verifica el servidor y la configuración CORS.');
+          return;
+        }
         this.errorMessage.set('Ocurrió un error al iniciar sesión. Intenta nuevamente.');
       },
     });
