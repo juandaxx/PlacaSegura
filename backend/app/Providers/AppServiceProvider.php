@@ -14,6 +14,7 @@ use App\Domain\Contracts\EventoAccesoRepository;
 use App\Domain\Contracts\FranjaRepository;
 use App\Domain\Contracts\GestionCupos;
 use App\Domain\Contracts\GestionFranjas;
+use App\Domain\Contracts\GestionUsuarios;
 use App\Domain\Contracts\GestorTransacciones;
 use App\Domain\Contracts\PagoRepository;
 use App\Domain\Contracts\Reloj;
@@ -32,6 +33,7 @@ use App\Infrastructure\Repositories\EloquentFranjaRepository;
 use App\Infrastructure\Repositories\EloquentPagoRepository;
 use App\Infrastructure\Repositories\EloquentTarifaRepository;
 use App\Infrastructure\Repositories\EloquentTipoVehiculoRepository;
+use App\Infrastructure\Repositories\EloquentUsuarioRepository;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -61,6 +63,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(FranjaRepository::class, EloquentFranjaRepository::class);
         $this->app->bind(GestionFranjas::class, EloquentFranjaRepository::class);
         $this->app->bind(ConfiguracionOperativa::class, EloquentConfiguracionOperativa::class);
+        $this->app->bind(GestionUsuarios::class, EloquentUsuarioRepository::class);
     }
 
     /**

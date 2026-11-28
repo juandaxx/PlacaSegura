@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\PagoController;
 use App\Http\Controllers\Api\TarifaController;
 use App\Http\Controllers\Api\CarrilController;
 use App\Http\Controllers\Api\OperadorController;
+use App\Http\Controllers\Api\UsuarioController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
@@ -46,6 +47,13 @@ Route::post('/tarifas', [TarifaController::class, 'store'])->middleware('role:ad
 Route::put('/tarifas/{tarifa}', [TarifaController::class, 'update'])->whereNumber('tarifa')->middleware('role:administrador');
 Route::get('/franjas', [FranjaController::class, 'index']);
 Route::put('/franjas/{franja}', [FranjaController::class, 'update'])->whereNumber('franja')->middleware('role:administrador');
+
+// F-10 Administracion de usuarios (administrador)
+Route::middleware('role:administrador')->group(function (): void {
+    Route::get('/usuarios', [UsuarioController::class, 'index']);
+    Route::post('/usuarios', [UsuarioController::class, 'store']);
+    Route::put('/usuarios/{usuario}', [UsuarioController::class, 'update'])->whereNumber('usuario');
+});
 
 Route::prefix('dashboard')->group(function (): void {
     Route::get('/sedes', [DashboardController::class, 'sedes']);
