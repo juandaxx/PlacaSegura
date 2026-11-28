@@ -18,8 +18,11 @@ interface NavigationItem {
     <aside class="fixed inset-y-0 left-0 z-40 flex w-[264px] flex-col bg-sidebar text-white transition-transform lg:sticky lg:top-0 lg:h-dvh lg:translate-x-0"
       [class.translate-x-0]="open()" [class.-translate-x-full]="!open()">
       <div class="flex h-[84px] items-center gap-3 border-b border-white/10 px-6">
+        <a routerLink="/dashboard" (click)="closeMenu.emit()" aria-label="Ir al dashboard de Placa Segura"
+          class="flex items-center gap-3 rounded-lg transition hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white">
         <span class="grid size-10 place-items-center rounded-xl bg-white/10 text-lg font-bold text-white" aria-hidden="true">PS</span>
         <div><p class="font-heading text-base font-semibold leading-5">Placa Segura</p><p class="mt-1 text-xs tracking-wide text-sidebar-muted">S.A.S.</p></div>
+        </a>
         <button type="button" aria-label="Cerrar menú" class="ml-auto rounded-lg p-2 text-sidebar-muted hover:bg-white/10 lg:hidden" (click)="closeMenu.emit()">×</button>
       </div>
       <nav aria-label="Navegación principal" class="flex-1 space-y-1 overflow-y-auto px-3 py-6">
