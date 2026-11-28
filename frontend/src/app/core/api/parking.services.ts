@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { InjectionToken, Provider, inject } from '@angular/core';
-import { BehaviorSubject, Observable, map, of } from 'rxjs';
+import { BehaviorSubject, Observable, catchError, map, of, tap } from 'rxjs';
 import { Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
 import { environment } from '../../../environments/environment';
 
