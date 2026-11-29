@@ -262,22 +262,24 @@ paths:
     get:
       tags: [Carril]
       operationId: listarCarriles
-      summary: Ver los carriles de entrada o de salida de una sede
+      summary: Ver los carriles de una sede
       description: |
         **Rol:** operador y administrador.
 
-        La pantalla del carril los usa para elegir dónde se registra la lectura. No se pagina.
+        Las pantallas del carril los usan para elegir dónde se registra la lectura (con `tipo`), y la de
+        cupos los muestra todos (sin `tipo`). Ordenados por id; no se pagina y responde un arreglo sin `data`.
       parameters:
         - $ref: '#/components/parameters/SedeObligatoria'
         - name: tipo
           in: query
-          required: true
+          required: false
+          description: Si se omite, vienen los de entrada y los de salida.
           schema:
             type: string
             enum: [entrada, salida]
       responses:
         '200':
-          description: Los carriles de la sede, del tipo pedido.
+          description: Los carriles de la sede.
           content:
             application/json:
               schema:
@@ -285,9 +287,58 @@ paths:
                 items:
                   $ref: '#/components/schemas/Carril'
               example:
+                - { id: 1, sede_id: 1, nombre: Entrada 1, tipo: entrada }
                 - { id: 2, sede_id: 1, nombre: Salida 1, tipo: salida }
         '422':
           $ref: '#/components/responses/ErrorValidacion'
+    post:
+      tags: [Carril]
+      operationId: crearCarril
+      summary: Crear un carril de entrada o de salida
+      description: |
+        **Rol:** administrador.
+
+        El nombre no se puede repetir dentro de la misma sede, sin importar mayúsculas (`Entrada 1` y
+        `ENTRADA 1` son el mismo); en otra sede sí. El carril queda disponible de inmediato en las
+        pantallas de entrada o salida.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrearCarril'
+            example:
+              sede_id: 2
+              nombre: Entrada 1
+              tipo: entrada
+      responses:
+        '201':
+          description: El carril creado, sin envoltura `data`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Carril'
+              example:
+                id: 3
+                sede_id: 2
+                nombre: Entrada 1
+                tipo: entrada
+        '403':
+          description: El usuario no es administrador.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Datos inválidos o nombre repetido en la sede.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: Ya existe un carril llamado "Entrada 1" en esta sede.
+                errors:
+                  nombre: [Ya existe un carril llamado "Entrada 1" en esta sede.]
 
   /eventos/{id}/placa:
     patch:
@@ -1738,6 +1789,22 @@ components:
         nombre:
           type: string
           example: Salida 1
+        tipo:
+          type: string
+          enum: [entrada, salida]
+
+    CrearCarril:
+      type: object
+      required: [sede_id, nombre, tipo]
+      properties:
+        sede_id:
+          type: integer
+          example: 2
+        nombre:
+          type: string
+          maxLength: 50
+          description: Único dentro de la sede, sin importar mayúsculas. Se quitan los espacios de los extremos.
+          example: Entrada 1
         tipo:
           type: string
           enum: [entrada, salida]

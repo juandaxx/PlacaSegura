@@ -3,7 +3,8 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { Cobro } from '../models/parking.models';
 import {
-  ChargeLogEntry, ExitSession, HttpEventsAndChargesService, HttpExitService, HttpPaymentService, HttpSystemConfigurationService, HttpTarifaService, HttpUsersService,
+  ChargeLogEntry, ExitSession, HttpEventsAndChargesService, HttpExitService, HttpParkingCapacityService, HttpPaymentService,
+  HttpSystemConfigurationService, HttpTarifaService, HttpUsersService, LaneOption,
   SystemConfiguration, UsuarioGestion, cumpleReglaTarifaNocturna,
 } from './parking.services';
 
@@ -176,6 +177,39 @@ describe('HttpTarifaService', () => {
     });
 
     expect(tipos).toEqual(['Carro', 'Moto']);
+  });
+});
+
+describe('HttpParkingCapacityService: carriles', () => {
+  let http: HttpTestingController;
+  let service: HttpParkingCapacityService;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    http = TestBed.inject(HttpTestingController);
+    service = TestBed.runInInjectionContext(() => new HttpParkingCapacityService());
+  });
+
+  afterEach(() => http.verify());
+
+  it('lista todos los carriles de la sede, sin filtrar por tipo', () => {
+    service.lanes(2).subscribe();
+    const listado = http.expectOne(request => request.url.endsWith('/carriles'));
+    expect(listado.request.params.get('sede_id')).toBe('2');
+    expect(listado.request.params.has('tipo')).toBe(false);
+    listado.flush([]);
+  });
+
+  it('crea el carril con el nombre sin espacios en los extremos', () => {
+    let creado: LaneOption | undefined;
+
+    service.createLane({ sede_id: 2, nombre: ' Entrada 1 ', tipo: 'entrada' }).subscribe(lane => creado = lane);
+    const crear = http.expectOne(request => request.url.endsWith('/carriles'));
+    expect(crear.request.method).toBe('POST');
+    expect(crear.request.body).toEqual({ sede_id: 2, nombre: 'Entrada 1', tipo: 'entrada' });
+    crear.flush({ id: 3, sede_id: 2, nombre: 'Entrada 1', tipo: 'entrada' });
+
+    expect(creado).toEqual({ id: 3, sede_id: 2, nombre: 'Entrada 1', tipo: 'entrada' });
   });
 });
 

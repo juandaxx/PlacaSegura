@@ -63,10 +63,14 @@ export interface LaneService {
   confirmManual(eventId: number, plate: string, operatorId: number): Observable<EntryResult>;
 }
 export interface CapacityUpdate { readonly tipo: string; readonly total: number; }
+export interface NuevoCarril { readonly sede_id: number; readonly nombre: string; readonly tipo: 'entrada' | 'salida'; }
 export interface ParkingCapacityService {
   sites(): Observable<LaneSite[]>;
   getCapacity(siteId: number): Observable<Cupo[]>;
   updateCapacity(siteId: number, updates: readonly CapacityUpdate[]): Observable<Cupo[]>;
+  /** Carriles de entrada y de salida de la sede. */
+  lanes(siteId: number): Observable<LaneOption[]>;
+  createLane(lane: NuevoCarril): Observable<LaneOption>;
 }
 export interface PaymentResult {
   readonly pago_id: string | number;
@@ -461,6 +465,25 @@ export class MockParkingCapacityService implements ParkingCapacityService {
     this.capacities.set(siteId, next);
     return of(next.map(cupo => ({ ...cupo })));
   }
+
+  private laneRows: LaneOption[] = [
+    { id: 1, sede_id: 1, nombre: 'Entrada 1', tipo: 'entrada' },
+    { id: 2, sede_id: 1, nombre: 'Salida 1', tipo: 'salida' },
+  ];
+
+  lanes(siteId: number): Observable<LaneOption[]> {
+    return of(this.laneRows.filter(lane => lane.sede_id === siteId).map(lane => ({ ...lane })));
+  }
+
+  createLane(lane: NuevoCarril): Observable<LaneOption> {
+    const nombre = lane.nombre.trim();
+    if (this.laneRows.some(item => item.sede_id === lane.sede_id && item.nombre.toLowerCase() === nombre.toLowerCase())) {
+      return throwError(() => new Error(`Ya existe un carril llamado "${nombre}" en esta sede.`));
+    }
+    const created: LaneOption = { id: Date.now(), sede_id: lane.sede_id, nombre, tipo: lane.tipo };
+    this.laneRows = [...this.laneRows, created];
+    return of({ ...created });
+  }
 }
 export class HttpParkingCapacityService implements ParkingCapacityService {
   private readonly http = inject(HttpClient);
@@ -480,6 +503,14 @@ export class HttpParkingCapacityService implements ParkingCapacityService {
       `${this.apiUrl}/sedes/${siteId}/cupos`,
       { cupos: updates.map(update => ({ tipo_vehiculo: update.tipo, total: update.total })) },
     ).pipe(map(response => response.cupos.map(cupo => ({ tipo: cupo.tipo_vehiculo, total: cupo.total, ocupados: cupo.ocupados, disponibles: cupo.disponibles }))));
+  }
+
+  lanes(siteId: number): Observable<LaneOption[]> {
+    return this.http.get<LaneOption[]>(`${this.apiUrl}/carriles`, { params: new HttpParams().set('sede_id', siteId) });
+  }
+
+  createLane(lane: NuevoCarril): Observable<LaneOption> {
+    return this.http.post<LaneOption>(`${this.apiUrl}/carriles`, { ...lane, nombre: lane.nombre.trim() });
   }
 }
 export class MockPaymentService implements PaymentService {
