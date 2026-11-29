@@ -54,7 +54,7 @@ export class SidebarComponent {
   readonly closeMenu = output<void>();
   protected readonly operationItems: NavigationItem[] = [
     { label: 'Carril de entrada', icon: '↘', available: true, route: '/entrada' },
-    { label: 'Carril de salida', icon: '↗', available: false },
+    { label: 'Carril de salida', icon: '↗', available: true, route: '/salida' },
     { label: 'Cupos', icon: '▦', available: false },
     { label: 'Portal de pagos', icon: '$', available: false },
   ];
