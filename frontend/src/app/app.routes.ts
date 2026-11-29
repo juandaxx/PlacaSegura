@@ -79,5 +79,14 @@ export const routes: Routes = [
       { path: '', loadComponent: () => import('./features/administracion/usuarios/usuarios.component').then(module => module.UsuariosComponent) },
     ],
   },
+  {
+    path: 'configuracion',
+    component: DashboardLayoutComponent,
+    canActivate: [authGuard, roleGuard],
+    data: { roles: ['administrador'] },
+    children: [
+      { path: '', loadComponent: () => import('./features/administracion/configuracion/configuracion.component').then(module => module.ConfiguracionComponent) },
+    ],
+  },
   { path: '**', redirectTo: 'login' },
 ];

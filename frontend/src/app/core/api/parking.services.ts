@@ -148,6 +148,15 @@ export interface UsersService {
   create(user: NuevoUsuario): Observable<UsuarioGestion>;
   update(id: string | number, changes: CambiosUsuario): Observable<UsuarioGestion>;
 }
+export interface SystemConfiguration {
+  readonly umbral_confianza: number;
+  readonly hora_inicio_dia_operativo: string;
+  readonly umbral_alerta_capacidad: number;
+}
+export interface SystemConfigurationService {
+  get(): Observable<SystemConfiguration>;
+  update(configuration: SystemConfiguration): Observable<SystemConfiguration>;
+}
 
 export const AUTH_SERVICE = new InjectionToken<AuthService>('AUTH_SERVICE');
 export const LANE_SERVICE = new InjectionToken<LaneService>('LANE_SERVICE');
@@ -158,6 +167,7 @@ export const PAYMENT_SERVICE = new InjectionToken<PaymentService>('PAYMENT_SERVI
 export const TARIFF_SERVICE = new InjectionToken<TarifaService>('TARIFF_SERVICE');
 export const EVENTS_AND_CHARGES_SERVICE = new InjectionToken<EventsAndChargesService>('EVENTS_AND_CHARGES_SERVICE');
 export const USERS_SERVICE = new InjectionToken<UsersService>('USERS_SERVICE');
+export const SYSTEM_CONFIGURATION_SERVICE = new InjectionToken<SystemConfigurationService>('SYSTEM_CONFIGURATION_SERVICE');
 
 export class MockAuthService implements AuthService {
   private readonly user = new BehaviorSubject<Usuario | null>(null);
@@ -628,6 +638,20 @@ export class HttpUsersService implements UsersService {
   }
 }
 
+export class MockSystemConfigurationService implements SystemConfigurationService {
+  private configuration: SystemConfiguration = {
+    umbral_confianza: 0.8,
+    hora_inicio_dia_operativo: '06:00',
+    umbral_alerta_capacidad: 90,
+  };
+
+  get(): Observable<SystemConfiguration> { return of({ ...this.configuration }); }
+  update(configuration: SystemConfiguration): Observable<SystemConfiguration> {
+    this.configuration = { ...configuration };
+    return of({ ...this.configuration });
+  }
+}
+
 export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: MockAuthService },
   { provide: LANE_SERVICE, useClass: MockLaneService },
@@ -638,6 +662,7 @@ export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: TARIFF_SERVICE, useClass: MockTarifaService },
   { provide: EVENTS_AND_CHARGES_SERVICE, useClass: MockEventsAndChargesService },
   { provide: USERS_SERVICE, useClass: MockUsersService },
+  { provide: SYSTEM_CONFIGURATION_SERVICE, useClass: MockSystemConfigurationService },
 ];
 export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: HttpAuthService },
