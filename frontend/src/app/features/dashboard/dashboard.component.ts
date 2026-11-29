@@ -263,7 +263,7 @@ export class DashboardComponent {
         this.cargandoActividad.set(false);
         this.cargandoComparativo.set(false);
         if (error instanceof HttpErrorResponse && error.status === 401) {
-          this.errorCatalogo.set('El API respondió 401. Reinicia Laravel para aplicar las rutas temporales sin autenticación.');
+          this.errorCatalogo.set('La sesión no es válida o venció. Inicia sesión de nuevo para consultar el dashboard.');
         } else if (error instanceof HttpErrorResponse && error.status === 0) {
           this.errorCatalogo.set('No hay conexión con la API. Comprueba que Laravel esté activo en la URL configurada.');
         } else {
