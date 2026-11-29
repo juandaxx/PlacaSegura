@@ -1,7 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { InjectionToken, Provider, inject } from '@angular/core';
-import { BehaviorSubject, Observable, catchError, map, of, tap, throwError } from 'rxjs';
-import { AppliedRate, ChargeStatus, Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
+import { BehaviorSubject, Observable, catchError, forkJoin, map, of, tap, throwError } from 'rxjs';
+import { ChargeStatus, Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
 import { environment } from '../../../environments/environment';
 
 export interface LaneSite { readonly id: number; readonly nombre: string; }
@@ -91,6 +91,14 @@ export interface NuevaTarifa {
   readonly franja: NombreFranja;
   readonly valor: number;
 }
+/**
+ * Regla del backend (PoliticaTarifaNocturna): la tarifa nocturna debe ser menor
+ * que la diurna del mismo tipo de vehiculo, salvo que ambas sean gratuitas.
+ */
+export function cumpleReglaTarifaNocturna(franja: NombreFranja, valor: number, valorFranjaContraria: number): boolean {
+  const [diurna, nocturna] = franja === 'diurna' ? [valor, valorFranjaContraria] : [valorFranjaContraria, valor];
+  return (diurna === 0 && nocturna === 0) || nocturna < diurna;
+}
 export interface TarifaService {
   list(siteId: number): Observable<TarifaConfigurada[]>;
   create(tarifa: NuevaTarifa): Observable<TarifaConfigurada>;
@@ -156,6 +164,36 @@ export interface SystemConfiguration {
 export interface SystemConfigurationService {
   get(): Observable<SystemConfiguration>;
   update(configuration: SystemConfiguration): Observable<SystemConfiguration>;
+}
+
+/** Cobro tal como lo devuelve el backend (CobroResource). */
+interface CobroApi {
+  readonly id: number;
+  readonly sede_id: number;
+  readonly placa: string;
+  readonly dia_operativo: string;
+  readonly valor: number;
+  readonly estado: ChargeStatus;
+  readonly evento_ingreso_id: number;
+  readonly tarifa: { readonly id: number; readonly tipo_vehiculo: string; readonly franja: NombreFranja };
+}
+
+function aRegistroCobro(cobro: CobroApi, sedes: ReadonlyMap<number, string>): ChargeLogEntry {
+  return {
+    ...cobro,
+    diaOperativo: cobro.dia_operativo,
+    tarifaAplicada: cobro.tarifa.franja,
+    tipoVehiculo: cobro.tarifa.tipo_vehiculo,
+    sede: sedes.get(cobro.sede_id) ?? `Sede #${cobro.sede_id}`,
+  };
+}
+
+/** Nombre de cada sede por id. Si el catálogo falla, los cobros muestran el id de la sede. */
+function nombresDeSedes(http: HttpClient, apiUrl: string): Observable<ReadonlyMap<number, string>> {
+  return http.get<{ sedes: LaneSite[] }>(`${apiUrl}/dashboard/sedes`).pipe(
+    map(response => new Map(response.sedes.map(sede => [sede.id, sede.nombre] as const))),
+    catchError(() => of(new Map<number, string>())),
+  );
 }
 
 export const AUTH_SERVICE = new InjectionToken<AuthService>('AUTH_SERVICE');
@@ -404,15 +442,13 @@ export class HttpPaymentService implements PaymentService {
 
   pendingCharge(plate: string): Observable<Cobro | null> {
     const params = new HttpParams().set('placa', plate.trim().toUpperCase()).set('estado', 'pendiente').set('per_page', 1);
-    return this.http.get<{ data: Array<{ id: number; placa: string; estado: Cobro['estado']; valor: number; dia_operativo: string; sede_id: number; tarifa: { franja: AppliedRate; tipo_vehiculo: string } }> }>(`${this.apiUrl}/cobros`, { params })
-      .pipe(map(response => {
-        const charge = response.data[0];
-        return charge ? {
-          id: charge.id, placa: charge.placa, estado: charge.estado, valor: charge.valor,
-          diaOperativo: charge.dia_operativo, tipoVehiculo: charge.tarifa.tipo_vehiculo,
-          tarifaAplicada: charge.tarifa.franja, sede: `Sede #${charge.sede_id}`,
-        } : null;
-      }));
+    return forkJoin({
+      respuesta: this.http.get<{ data: CobroApi[] }>(`${this.apiUrl}/cobros`, { params }),
+      sedes: nombresDeSedes(this.http, this.apiUrl),
+    }).pipe(map(({ respuesta, sedes }) => {
+      const charge = respuesta.data[0];
+      return charge ? aRegistroCobro(charge, sedes) : null;
+    }));
   }
 
   registerPayment(chargeId: string | number, userId: number, reference: string): Observable<PaymentResult> {
@@ -426,9 +462,9 @@ export class MockTarifaService implements TarifaService {
   private readonly rates = new Map<number, TarifaConfigurada[]>([
     [1, [
       { id: 1, sede_id: 1, tipo_vehiculo: 'carro', franja: 'diurna', valor: 5000 },
-      { id: 2, sede_id: 1, tipo_vehiculo: 'carro', franja: 'nocturna', valor: 7000 },
+      { id: 2, sede_id: 1, tipo_vehiculo: 'carro', franja: 'nocturna', valor: 4000 },
       { id: 3, sede_id: 1, tipo_vehiculo: 'moto', franja: 'diurna', valor: 2500 },
-      { id: 4, sede_id: 1, tipo_vehiculo: 'moto', franja: 'nocturna', valor: 3500 },
+      { id: 4, sede_id: 1, tipo_vehiculo: 'moto', franja: 'nocturna', valor: 2000 },
     ]],
   ]);
   private scheduleRows: HorarioFranja[] = [
@@ -443,9 +479,9 @@ export class MockTarifaService implements TarifaService {
     if (rows.some(rate => rate.tipo_vehiculo === tarifa.tipo_vehiculo && rate.franja === tarifa.franja)) {
       return throwError(() => new Error('Ya existe una tarifa para este tipo de vehículo y franja.'));
     }
-    const day = rows.find(rate => rate.tipo_vehiculo === tarifa.tipo_vehiculo && rate.franja === 'diurna');
-    if (tarifa.franja === 'nocturna' && day && tarifa.valor < day.valor) {
-      return throwError(() => new Error('La tarifa nocturna no puede ser menor que la diurna.'));
+    const counterpart = rows.find(rate => rate.tipo_vehiculo === tarifa.tipo_vehiculo && rate.franja !== tarifa.franja);
+    if (counterpart && !cumpleReglaTarifaNocturna(tarifa.franja, tarifa.valor, counterpart.valor)) {
+      return throwError(() => new Error('La tarifa nocturna debe ser menor que la diurna.'));
     }
     const created = { ...tarifa, id: Date.now() };
     this.rates.set(tarifa.sede_id, [...rows, created]);
@@ -457,8 +493,8 @@ export class MockTarifaService implements TarifaService {
     const selected = rows.find(rate => rate.id === id);
     if (!selected) return throwError(() => new Error('No se encontró la tarifa.'));
     const counterpart = rows.find(rate => rate.sede_id === selected.sede_id && rate.tipo_vehiculo === selected.tipo_vehiculo && rate.franja !== selected.franja);
-    if ((selected.franja === 'diurna' && counterpart && counterpart.valor < valor) || (selected.franja === 'nocturna' && counterpart && valor < counterpart.valor)) {
-      return throwError(() => new Error('La tarifa nocturna debe ser igual o superior a la diurna.'));
+    if (counterpart && !cumpleReglaTarifaNocturna(selected.franja, valor, counterpart.valor)) {
+      return throwError(() => new Error('La tarifa nocturna debe ser menor que la diurna.'));
     }
     const updated = { ...selected, valor };
     this.rates.set(selected.sede_id, this.rates.get(selected.sede_id)!.map(rate => rate.id === id ? updated : rate));
@@ -568,15 +604,17 @@ export class HttpEventsAndChargesService implements EventsAndChargesService {
     if (filters.placa) params = params.set('placa', filters.placa.trim().toUpperCase());
     if (filters.fecha) params = params.set('fecha', filters.fecha);
     if (filters.estado) params = params.set('estado', filters.estado);
-    return this.http.get<{ data: Array<Omit<ChargeLogEntry, 'diaOperativo' | 'tarifaAplicada' | 'tipoVehiculo' | 'sede'> & { dia_operativo: string; tarifa: ChargeLogEntry['tarifa'] }> }>(`${this.apiUrl}/cobros`, { params })
-      .pipe(map(response => response.data.map(row => ({
-        ...row, diaOperativo: row.dia_operativo, tarifaAplicada: row.tarifa.franja, tipoVehiculo: row.tarifa.tipo_vehiculo,
-      }))));
+    return forkJoin({
+      respuesta: this.http.get<{ data: CobroApi[] }>(`${this.apiUrl}/cobros`, { params }),
+      sedes: nombresDeSedes(this.http, this.apiUrl),
+    }).pipe(map(({ respuesta, sedes }) => respuesta.data.map(row => aRegistroCobro(row, sedes))));
   }
 
   cancelCharge(id: number): Observable<ChargeLogEntry> {
-    return this.http.patch<ChargeLogEntry | { data: ChargeLogEntry }>(`${this.apiUrl}/cobros/${id}/anular`, {})
-      .pipe(map(response => 'data' in response ? response.data : response));
+    return forkJoin({
+      respuesta: this.http.patch<{ data: CobroApi }>(`${this.apiUrl}/cobros/${id}/anular`, {}),
+      sedes: nombresDeSedes(this.http, this.apiUrl),
+    }).pipe(map(({ respuesta, sedes }) => aRegistroCobro(respuesta.data, sedes)));
   }
 }
 

@@ -1,7 +1,8 @@
 import { DecimalPipe, TitleCasePipe } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { take } from 'rxjs';
-import { AUTH_SERVICE, HorarioFranja, LANE_SERVICE, NombreFranja, TARIFF_SERVICE, TarifaConfigurada } from '../../../core/api/parking.services';
+import { mensajeDeError } from '../../../core/api/api-errors';
+import { AUTH_SERVICE, HorarioFranja, LANE_SERVICE, NombreFranja, TARIFF_SERVICE, TarifaConfigurada, cumpleReglaTarifaNocturna } from '../../../core/api/parking.services';
 import { StatusBannerComponent } from '../../../shared/components/status-banner.component';
 
 @Component({
@@ -34,7 +35,7 @@ import { StatusBannerComponent } from '../../../shared/components/status-banner.
 
         <section aria-labelledby="tarifas-heading" class="space-y-4">
           <div class="flex flex-wrap items-end justify-between gap-3">
-            <div><h2 id="tarifas-heading" class="font-heading text-lg font-semibold text-ink">Tarifas por vehículo</h2><p class="mt-1 text-sm text-muted">La tarifa nocturna debe ser igual o superior a la diurna.</p></div>
+            <div><h2 id="tarifas-heading" class="font-heading text-lg font-semibold text-ink">Tarifas por vehículo</h2><p class="mt-1 text-sm text-muted">La tarifa nocturna debe ser menor que la diurna.</p></div>
             <span class="rounded-full bg-blue-50 px-3 py-1.5 text-xs font-semibold text-primary">{{ tarifas().length }} tarifas configuradas</span>
           </div>
 
@@ -60,6 +61,7 @@ import { StatusBannerComponent } from '../../../shared/components/status-banner.
                               <input [id]="'tarifa-' + tarifa.id" type="number" min="0" max="9999999999.99" step="0.01" class="min-w-0 flex-1 rounded-lg border border-line bg-white px-3 py-2 text-sm" [value]="borradores()[tarifa.id] ?? tarifa.valor" (input)="cambiarValor(tarifa.id, $event)" />
                               <button type="button" class="rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50" [disabled]="guardandoTarifa() === tarifa.id || !tarifaValida(tarifa)" (click)="guardarTarifa(tarifa)">{{ guardandoTarifa() === tarifa.id ? '…' : 'Guardar' }}</button>
                             </div>
+                            @if (avisoEdicion(tarifa); as aviso) { <p class="mt-2 text-xs text-red-700">{{ aviso }}</p> }
                           }
                         } @else {
                           <p class="mt-3 text-sm text-muted">Sin tarifa configurada</p>
@@ -69,6 +71,7 @@ import { StatusBannerComponent } from '../../../shared/components/status-banner.
                               <input [id]="'nueva-' + clave(tipo, periodo.id)" type="number" min="0" max="9999999999.99" step="0.01" placeholder="Valor COP" class="min-w-0 flex-1 rounded-lg border border-line bg-white px-3 py-2 text-sm" [value]="nuevasTarifas()[clave(tipo, periodo.id)] ?? ''" (input)="cambiarNuevaTarifa(tipo, periodo.id, $event)" />
                               <button type="button" class="rounded-lg border border-primary px-3 py-2 text-sm font-semibold text-primary disabled:cursor-not-allowed disabled:opacity-50" [disabled]="creandoTarifa() === clave(tipo, periodo.id) || !nuevaTarifaValida(tipo, periodo.id)" (click)="crearTarifa(tipo, periodo.id)">{{ creandoTarifa() === clave(tipo, periodo.id) ? '…' : 'Crear' }}</button>
                             </div>
+                            @if (avisoRegla(tipo, periodo.id, nuevasTarifas()[clave(tipo, periodo.id)]); as aviso) { <p class="mt-2 text-xs text-red-700">{{ aviso }}</p> }
                           }
                         }
                       </div>
@@ -141,7 +144,7 @@ export class TarifasComponent implements OnInit {
           this.cargando.set(false);
         }
       },
-      error: () => { this.error.set('No se pudieron cargar las sedes.'); this.cargando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar las sedes.')); this.cargando.set(false); },
     });
   }
 
@@ -161,14 +164,14 @@ export class TarifasComponent implements OnInit {
         this.borradores.set(Object.fromEntries(rates.map(rate => [rate.id, String(rate.valor)])));
         this.cargando.set(false);
       },
-      error: () => { this.error.set('No se pudieron cargar las tarifas de la sede.'); this.cargando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar las tarifas de la sede.')); this.cargando.set(false); },
     });
     this.tariffService.schedules().pipe(take(1)).subscribe({
       next: schedules => {
         this.franjas.set(schedules);
         this.borradoresHorario.set(Object.fromEntries(schedules.map(row => [row.id, { inicio: row.hora_inicio, fin: row.hora_fin }])));
       },
-      error: () => { this.error.set('No se pudieron cargar los horarios de las franjas.'); this.cargando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar los horarios de las franjas.')); this.cargando.set(false); },
     });
   }
 
@@ -186,7 +189,29 @@ export class TarifasComponent implements OnInit {
   protected tarifaValida(rate: TarifaConfigurada): boolean {
     const raw = this.borradores()[rate.id] ?? String(rate.valor);
     const value = Number(raw);
-    return raw !== '' && Number.isFinite(value) && value >= 0 && value <= 9999999999.99 && value !== rate.valor;
+    return raw !== '' && Number.isFinite(value) && value >= 0 && value <= 9999999999.99 && value !== rate.valor
+      && this.cumpleReglaNocturna(rate.tipo_vehiculo, rate.franja, value);
+  }
+
+  private cumpleReglaNocturna(tipo: string, franja: NombreFranja, valor: number): boolean {
+    const contraria = this.tarifaPara(tipo, franja === 'diurna' ? 'nocturna' : 'diurna');
+    return !contraria || cumpleReglaTarifaNocturna(franja, valor, contraria.valor);
+  }
+
+  protected avisoRegla(tipo: string, franja: NombreFranja, raw: string | undefined): string {
+    if (raw === undefined || raw === '') return '';
+    const valor = Number(raw);
+    if (!Number.isFinite(valor) || this.cumpleReglaNocturna(tipo, franja, valor)) return '';
+    const contraria = this.tarifaPara(tipo, franja === 'diurna' ? 'nocturna' : 'diurna');
+    const referencia = (contraria?.valor ?? 0).toLocaleString('es-CO');
+    return franja === 'nocturna'
+      ? `Debe ser menor que la tarifa diurna (${referencia} COP).`
+      : `Debe ser mayor que la tarifa nocturna (${referencia} COP).`;
+  }
+
+  protected avisoEdicion(rate: TarifaConfigurada): string {
+    const raw = this.borradores()[rate.id];
+    return raw === String(rate.valor) ? '' : this.avisoRegla(rate.tipo_vehiculo, rate.franja, raw);
   }
 
   protected guardarTarifa(rate: TarifaConfigurada): void {
@@ -201,7 +226,7 @@ export class TarifasComponent implements OnInit {
         this.exito.set('La tarifa se actualizó correctamente.');
         this.guardandoTarifa.set(null);
       },
-      error: () => { this.error.set('No se pudo guardar el valor. Recuerda que la tarifa nocturna no puede ser menor que la diurna.'); this.guardandoTarifa.set(null); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo guardar el valor de la tarifa.')); this.guardandoTarifa.set(null); },
     });
   }
 
@@ -211,10 +236,10 @@ export class TarifasComponent implements OnInit {
   }
 
   protected nuevaTarifaValida(tipo: string, franja: NombreFranja): boolean {
-    const value = Number(this.nuevasTarifas()[this.clave(tipo, franja)]);
-    const existing = this.tarifaPara(tipo, franja);
-    const day = this.tarifaPara(tipo, 'diurna');
-    return !existing && Number.isFinite(value) && value >= 0 && value <= 9999999999.99 && !(franja === 'nocturna' && day && value < day.valor);
+    const raw = this.nuevasTarifas()[this.clave(tipo, franja)] ?? '';
+    const value = Number(raw);
+    return raw !== '' && !this.tarifaPara(tipo, franja) && Number.isFinite(value) && value >= 0 && value <= 9999999999.99
+      && this.cumpleReglaNocturna(tipo, franja, value);
   }
 
   protected crearTarifa(tipo: string, franja: NombreFranja): void {
@@ -230,7 +255,7 @@ export class TarifasComponent implements OnInit {
         this.exito.set('La nueva tarifa se creó correctamente.');
         this.creandoTarifa.set(null);
       },
-      error: () => { this.error.set('No se pudo crear la tarifa. Revisa que la combinación no exista y que la tarifa nocturna no sea menor que la diurna.'); this.creandoTarifa.set(null); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo crear la tarifa.')); this.creandoTarifa.set(null); },
     });
   }
 
@@ -267,7 +292,7 @@ export class TarifasComponent implements OnInit {
         this.exito.set('El horario se actualizó y la franja complementaria se ajustó automáticamente.');
         this.guardandoFranja.set(null);
       },
-      error: () => { this.error.set('No se pudo actualizar el horario. La franja diurna debe quedar dentro del mismo día y ambas franjas deben tener duración.'); this.guardandoFranja.set(null); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo actualizar el horario. La franja diurna debe quedar dentro del mismo día y ambas franjas deben tener duración.')); this.guardandoFranja.set(null); },
     });
   }
 }

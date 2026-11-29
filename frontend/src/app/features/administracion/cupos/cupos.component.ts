@@ -1,6 +1,7 @@
 import { DecimalPipe, TitleCasePipe } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { take } from 'rxjs';
+import { mensajeDeError } from '../../../core/api/api-errors';
 import { AUTH_SERVICE, CapacityUpdate, PARKING_CAPACITY_SERVICE } from '../../../core/api/parking.services';
 import { Cupo } from '../../../core/models/parking.models';
 import { InfoRowComponent } from '../../../shared/components/info-row.component';
@@ -137,7 +138,7 @@ export class CuposComponent implements OnInit {
           this.cargarCupos(sedes[0].id);
         }
       },
-      error: () => { this.error.set('No se pudieron cargar las sedes. Intenta de nuevo.'); this.cargandoSedes.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar las sedes. Intenta de nuevo.')); this.cargandoSedes.set(false); },
     });
   }
 
@@ -157,7 +158,7 @@ export class CuposComponent implements OnInit {
         this.edicion.set(Object.fromEntries(cupos.map(cupo => [cupo.tipo, cupo.total === null ? '' : String(cupo.total)])));
         this.cargandoCupos.set(false);
       },
-      error: () => { this.error.set('No se pudieron cargar los cupos de esta sede.'); this.cargandoCupos.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar los cupos de esta sede.')); this.cargandoCupos.set(false); },
     });
   }
 
@@ -186,7 +187,7 @@ export class CuposComponent implements OnInit {
         this.exito.set('La capacidad de la sede se actualizó correctamente.');
         this.guardando.set(false);
       },
-      error: () => { this.error.set('No se pudieron guardar los cambios. Verifica los valores e intenta de nuevo.'); this.guardando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron guardar los cambios. Verifica los valores e intenta de nuevo.')); this.guardando.set(false); },
     });
   }
 
