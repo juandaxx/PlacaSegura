@@ -126,6 +126,28 @@ export interface EventsAndChargesService {
   charges(filters: ChargeFilters): Observable<ChargeLogEntry[]>;
   cancelCharge(id: number): Observable<ChargeLogEntry>;
 }
+export interface UsuarioGestion extends Usuario {
+  readonly email: string;
+  readonly activo: boolean;
+}
+export interface NuevoUsuario {
+  readonly nombre: string;
+  readonly email: string;
+  readonly password: string;
+  readonly rol: 'operador' | 'administrador';
+}
+export interface CambiosUsuario {
+  readonly nombre?: string;
+  readonly email?: string;
+  readonly password?: string;
+  readonly rol?: 'operador' | 'administrador';
+  readonly activo?: boolean;
+}
+export interface UsersService {
+  list(): Observable<UsuarioGestion[]>;
+  create(user: NuevoUsuario): Observable<UsuarioGestion>;
+  update(id: string | number, changes: CambiosUsuario): Observable<UsuarioGestion>;
+}
 
 export const AUTH_SERVICE = new InjectionToken<AuthService>('AUTH_SERVICE');
 export const LANE_SERVICE = new InjectionToken<LaneService>('LANE_SERVICE');
@@ -135,6 +157,7 @@ export const PARKING_CAPACITY_SERVICE = new InjectionToken<ParkingCapacityServic
 export const PAYMENT_SERVICE = new InjectionToken<PaymentService>('PAYMENT_SERVICE');
 export const TARIFF_SERVICE = new InjectionToken<TarifaService>('TARIFF_SERVICE');
 export const EVENTS_AND_CHARGES_SERVICE = new InjectionToken<EventsAndChargesService>('EVENTS_AND_CHARGES_SERVICE');
+export const USERS_SERVICE = new InjectionToken<UsersService>('USERS_SERVICE');
 
 export class MockAuthService implements AuthService {
   private readonly user = new BehaviorSubject<Usuario | null>(null);
@@ -547,6 +570,64 @@ export class HttpEventsAndChargesService implements EventsAndChargesService {
   }
 }
 
+export class MockUsersService implements UsersService {
+  private users: UsuarioGestion[] = [
+    { id: 1, nombre: 'Administradora Demo', email: 'admin@demo.com', rol: 'administrador', activo: true },
+    { id: 2, nombre: 'Camila Torres', email: 'camila@placasegura.test', rol: 'operador', activo: true },
+    { id: 3, nombre: 'Andrés Rojas', email: 'andres@placasegura.test', rol: 'operador', activo: false },
+  ];
+
+  list(): Observable<UsuarioGestion[]> { return of(this.users.map(user => ({ ...user }))); }
+
+  create(user: NuevoUsuario): Observable<UsuarioGestion> {
+    if (this.users.some(item => item.email.toLowerCase() === user.email.trim().toLowerCase())) {
+      return throwError(() => new Error('Ya existe un usuario con ese correo.'));
+    }
+    const created: UsuarioGestion = {
+      id: Date.now(), nombre: user.nombre.trim(), email: user.email.trim().toLowerCase(), rol: user.rol, activo: true,
+    };
+    this.users = [created, ...this.users];
+    return of({ ...created });
+  }
+
+  update(id: string | number, changes: CambiosUsuario): Observable<UsuarioGestion> {
+    const user = this.users.find(item => String(item.id) === String(id));
+    if (!user) return throwError(() => new Error('No se encontró el usuario.'));
+    if (changes.email && this.users.some(item => item.id !== user.id && item.email.toLowerCase() === changes.email!.trim().toLowerCase())) {
+      return throwError(() => new Error('Ya existe un usuario con ese correo.'));
+    }
+    const updated: UsuarioGestion = {
+      ...user,
+      ...(changes.nombre ? { nombre: changes.nombre.trim() } : {}),
+      ...(changes.email ? { email: changes.email.trim().toLowerCase() } : {}),
+      ...(changes.rol ? { rol: changes.rol } : {}),
+      ...(changes.activo !== undefined ? { activo: changes.activo } : {}),
+    };
+    this.users = this.users.map(item => item.id === user.id ? updated : item);
+    return of({ ...updated });
+  }
+}
+
+export class HttpUsersService implements UsersService {
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = environment.apiUrl;
+
+  list(): Observable<UsuarioGestion[]> {
+    const params = new HttpParams().set('page', 1).set('per_page', 100);
+    return this.http.get<{ data: UsuarioGestion[] }>(`${this.apiUrl}/usuarios`, { params }).pipe(map(response => response.data));
+  }
+
+  create(user: NuevoUsuario): Observable<UsuarioGestion> {
+    return this.http.post<UsuarioGestion | { data: UsuarioGestion }>(`${this.apiUrl}/usuarios`, user)
+      .pipe(map(response => 'data' in response ? response.data : response));
+  }
+
+  update(id: string | number, changes: CambiosUsuario): Observable<UsuarioGestion> {
+    return this.http.put<UsuarioGestion | { data: UsuarioGestion }>(`${this.apiUrl}/usuarios/${id}`, changes)
+      .pipe(map(response => 'data' in response ? response.data : response));
+  }
+}
+
 export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: MockAuthService },
   { provide: LANE_SERVICE, useClass: MockLaneService },
@@ -556,6 +637,7 @@ export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: PAYMENT_SERVICE, useClass: MockPaymentService },
   { provide: TARIFF_SERVICE, useClass: MockTarifaService },
   { provide: EVENTS_AND_CHARGES_SERVICE, useClass: MockEventsAndChargesService },
+  { provide: USERS_SERVICE, useClass: MockUsersService },
 ];
 export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: HttpAuthService },
@@ -565,4 +647,5 @@ export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: PAYMENT_SERVICE, useClass: HttpPaymentService },
   { provide: TARIFF_SERVICE, useClass: HttpTarifaService },
   { provide: EVENTS_AND_CHARGES_SERVICE, useClass: HttpEventsAndChargesService },
+  { provide: USERS_SERVICE, useClass: HttpUsersService },
 ];
