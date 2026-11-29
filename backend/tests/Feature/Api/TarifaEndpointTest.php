@@ -5,10 +5,12 @@ namespace Tests\Feature\Api;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\IniciaSesion;
 use Tests\TestCase;
 
 class TarifaEndpointTest extends TestCase
 {
+    use IniciaSesion;
     use RefreshDatabase;
 
     private const MENSAJE_RN02 = 'La tarifa nocturna debe ser menor que la diurna.';
@@ -28,6 +30,44 @@ class TarifaEndpointTest extends TestCase
             ['nombre' => 'diurna', 'hora_inicio' => '06:00:00', 'hora_fin' => '18:00:00'],
             ['nombre' => 'nocturna', 'hora_inicio' => '18:00:00', 'hora_fin' => '06:00:00'],
         ]);
+        // Crear y modificar tarifas es del administrador.
+        $this->iniciarSesionComo('administrador');
+    }
+
+    public function test_lista_los_tipos_de_vehiculo_con_su_nombre_exacto(): void
+    {
+        $this->iniciarSesionComo('operador');
+
+        $this->getJson('/api/tipos-vehiculo')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.nombre', 'carro')
+            ->assertJsonPath('data.0.patron_placa', '^[A-Z]{3}[0-9]{3}$')
+            ->assertJsonPath('data.1.nombre', 'moto');
+    }
+
+    public function test_el_tipo_de_vehiculo_se_envia_con_el_nombre_del_catalogo(): void
+    {
+        // Como en una base cargada a mano: los nombres con mayuscula inicial.
+        DB::table('tipos_vehiculo')->where('nombre', 'carro')->update(['nombre' => 'Carro']);
+
+        $this->getJson('/api/tipos-vehiculo')->assertJsonPath('data.0.nombre', 'Carro');
+
+        $this->crearTarifa('carro', 'diurna', 5500)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['tipo_vehiculo' => 'El tipo de vehículo no existe. Usa uno de GET /api/tipos-vehiculo, con el nombre exacto.']);
+
+        $this->crearTarifa('Carro', 'diurna', 5500)
+            ->assertCreated()
+            ->assertJsonPath('data.tipo_vehiculo', 'Carro');
+    }
+
+    public function test_el_operador_consulta_tarifas_pero_no_las_crea(): void
+    {
+        $this->iniciarSesionComo('operador');
+
+        $this->getJson('/api/tarifas')->assertOk();
+        $this->crearTarifa('carro', 'diurna', 5000)->assertForbidden();
     }
 
     public function test_crea_una_tarifa_por_nombre_de_tipo_y_franja(): void

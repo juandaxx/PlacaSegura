@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { Cobro } from '../models/parking.models';
 import {
-  ChargeLogEntry, ExitSession, HttpEventsAndChargesService, HttpExitService, HttpPaymentService, HttpSystemConfigurationService, HttpUsersService,
+  ChargeLogEntry, ExitSession, HttpEventsAndChargesService, HttpExitService, HttpPaymentService, HttpSystemConfigurationService, HttpTarifaService, HttpUsersService,
   SystemConfiguration, UsuarioGestion, cumpleReglaTarifaNocturna,
 } from './parking.services';
 
@@ -153,6 +153,29 @@ describe('HttpExitService', () => {
     expect(salida.request.method).toBe('POST');
     expect(salida.request.body).toEqual({ placa: 'ABC123', confianza: 0.95, sede_id: 1, carril_id: 2 });
     salida.flush({});
+  });
+});
+
+describe('HttpTarifaService', () => {
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => http.verify());
+
+  it('toma los tipos de vehículo del catálogo con su nombre exacto', () => {
+    const service = TestBed.runInInjectionContext(() => new HttpTarifaService());
+    let tipos: string[] = [];
+
+    service.vehicleTypes().subscribe(nombres => tipos = nombres);
+    http.expectOne(request => request.url.endsWith('/tipos-vehiculo')).flush({
+      data: [{ id: 1, nombre: 'Carro', patron_placa: '^[A-Z]{3}[0-9]{3}$' }, { id: 2, nombre: 'Moto', patron_placa: '^[A-Z]{3}[0-9]{2}[A-Z]$' }],
+    });
+
+    expect(tipos).toEqual(['Carro', 'Moto']);
   });
 });
 

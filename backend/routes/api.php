@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\EventoController;
 use App\Http\Controllers\Api\FranjaController;
 use App\Http\Controllers\Api\PagoController;
 use App\Http\Controllers\Api\TarifaController;
+use App\Http\Controllers\Api\TipoVehiculoController;
 use App\Http\Controllers\Api\CarrilController;
 use App\Http\Controllers\Api\OperadorController;
 use App\Http\Controllers\Api\UsuarioController;
@@ -44,6 +45,7 @@ Route::patch('/cobros/{cobro}/anular', [CobroController::class, 'anular'])->wher
 Route::post('/cobros/{cobro}/pagos', [PagoController::class, 'store'])->whereNumber('cobro');
 
 // F-08 Administracion de tarifas y franjas (lectura: ambos roles; escritura: administrador)
+Route::get('/tipos-vehiculo', [TipoVehiculoController::class, 'index']);
 Route::get('/tarifas', [TarifaController::class, 'index']);
 Route::post('/tarifas', [TarifaController::class, 'store'])->middleware('role:administrador');
 Route::put('/tarifas/{tarifa}', [TarifaController::class, 'update'])->whereNumber('tarifa')->middleware('role:administrador');

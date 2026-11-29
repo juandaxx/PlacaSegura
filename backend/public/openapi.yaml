@@ -599,6 +599,28 @@ paths:
         '422':
           $ref: '#/components/responses/ErrorValidacion'
 
+  /tipos-vehiculo:
+    get:
+      tags: [Tarifas]
+      operationId: listarTiposVehiculo
+      summary: Ver el catálogo de tipos de vehículo
+      description: |
+        **Rol:** operador y administrador.
+
+        Al crear tarifas o cupos, `tipo_vehiculo` debe ir con el `nombre` exacto de este catálogo
+        (respeta mayúsculas: `Carro` no es `carro`). No se pagina.
+      responses:
+        '200':
+          description: Los tipos de vehículo, por id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListaTiposVehiculo'
+              example:
+                data:
+                  - { id: 1, nombre: Carro, patron_placa: '^[A-Z]{3}[0-9]{3}$' }
+                  - { id: 2, nombre: Moto, patron_placa: '^[A-Z]{3}[0-9]{2}[A-Z]$' }
+
   /tarifas:
     get:
       tags: [Tarifas]
@@ -1281,7 +1303,7 @@ components:
           example: 1
         tipo_vehiculo:
           type: string
-          description: Nombre de un tipo de vehículo configurado.
+          description: Nombre exacto de un tipo de `GET /tipos-vehiculo` (respeta mayúsculas).
           example: carro
         franja:
           $ref: '#/components/schemas/Franja'
@@ -1291,6 +1313,29 @@ components:
           maximum: 9999999999.99
           description: Hasta dos decimales.
           example: 3000
+
+    TipoVehiculo:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        nombre:
+          type: string
+          description: Nombre que se envía en tarifas y cupos.
+          example: Carro
+        patron_placa:
+          type: string
+          description: Expresión regular con la que se reconoce la placa de este tipo.
+          example: '^[A-Z]{3}[0-9]{3}$'
+
+    ListaTiposVehiculo:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TipoVehiculo'
 
     ActualizarTarifa:
       type: object

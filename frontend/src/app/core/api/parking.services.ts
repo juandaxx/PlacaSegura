@@ -109,6 +109,8 @@ export function cumpleReglaTarifaNocturna(franja: NombreFranja, valor: number, v
   return (diurna === 0 && nocturna === 0) || nocturna < diurna;
 }
 export interface TarifaService {
+  /** Nombres exactos del catálogo de tipos de vehículo (por ejemplo "Carro"). */
+  vehicleTypes(): Observable<string[]>;
   list(siteId: number): Observable<TarifaConfigurada[]>;
   create(tarifa: NuevaTarifa): Observable<TarifaConfigurada>;
   update(id: number, valor: number): Observable<TarifaConfigurada>;
@@ -543,6 +545,8 @@ export class MockTarifaService implements TarifaService {
     { id: 2, nombre: 'nocturna', hora_inicio: '18:00', hora_fin: '06:00' },
   ];
 
+  vehicleTypes(): Observable<string[]> { return of(['carro', 'moto']); }
+
   list(siteId: number): Observable<TarifaConfigurada[]> { return of((this.rates.get(siteId) ?? []).map(rate => ({ ...rate }))); }
 
   create(tarifa: NuevaTarifa): Observable<TarifaConfigurada> {
@@ -592,6 +596,11 @@ export class MockTarifaService implements TarifaService {
 export class HttpTarifaService implements TarifaService {
   private readonly http = inject(HttpClient);
   private readonly apiUrl = environment.apiUrl;
+
+  vehicleTypes(): Observable<string[]> {
+    return this.http.get<{ data: Array<{ id: number; nombre: string }> }>(`${this.apiUrl}/tipos-vehiculo`)
+      .pipe(map(response => response.data.map(tipo => tipo.nombre)));
+  }
 
   list(siteId: number): Observable<TarifaConfigurada[]> {
     const params = new HttpParams().set('page', 1).set('per_page', 100);
