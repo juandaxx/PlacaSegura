@@ -1,6 +1,7 @@
 import { TitleCasePipe } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { take } from 'rxjs';
+import { mensajeDeError } from '../../../core/api/api-errors';
 import { AUTH_SERVICE, PAYMENT_SERVICE, PaymentResult } from '../../../core/api/parking.services';
 import { Cobro } from '../../../core/models/parking.models';
 import { isValidColombianPlate } from '../../../core/models/plate.validator';
@@ -32,7 +33,6 @@ import { StatusBannerComponent } from '../../../shared/components/status-banner.
               <button class="rounded-lg bg-primary px-5 py-2.5 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50" type="submit" [disabled]="consultando() || !placaValida()">{{ consultando() ? 'Consultando…' : 'Consultar' }}</button>
             </div>
             @if (placa() && !placaValida()) { <p class="text-sm text-red-700">Formato inválido. Usa AAA123 para carro o AAA12A para moto.</p> }
-            <p class="text-xs text-muted">Ejemplos de demostración: ABC123 y XYZ987 tienen cobros pendientes.</p>
           </form>
         </article>
 
@@ -100,7 +100,7 @@ import { StatusBannerComponent } from '../../../shared/components/status-banner.
 export class PortalPagosComponent implements OnInit {
   private readonly auth = inject(AUTH_SERVICE);
   private readonly payments = inject(PAYMENT_SERVICE);
-  protected readonly placa = signal('ABC123');
+  protected readonly placa = signal('');
   protected readonly cobro = signal<Cobro | null>(null);
   protected readonly resultado = signal<PaymentResult | null>(null);
   protected readonly error = signal('');
@@ -129,7 +129,7 @@ export class PortalPagosComponent implements OnInit {
     this.referenciaActual = '';
     this.payments.pendingCharge(this.placa()).pipe(take(1)).subscribe({
       next: charge => { this.cobro.set(charge); this.consultando.set(false); },
-      error: () => { this.error.set('No se pudo consultar el cobro. Intenta nuevamente.'); this.consultando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo consultar el cobro. Intenta nuevamente.')); this.consultando.set(false); },
     });
   }
 
@@ -144,7 +144,7 @@ export class PortalPagosComponent implements OnInit {
         this.cobro.update(current => current ? { ...current, estado: 'pagado' } : current);
         this.procesando.set(false);
       },
-      error: () => { this.error.set('El pago no se registró. Verifica que el cobro siga pendiente y vuelve a intentar.'); this.procesando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'El pago no se registró. Verifica que el cobro siga pendiente y vuelve a intentar.')); this.procesando.set(false); },
     });
   }
 

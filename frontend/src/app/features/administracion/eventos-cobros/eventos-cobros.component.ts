@@ -1,6 +1,7 @@
 import { DecimalPipe, TitleCasePipe } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { forkJoin, take } from 'rxjs';
+import { mensajeDeError } from '../../../core/api/api-errors';
 import { AUTH_SERVICE, ChargeLogEntry, EVENTS_AND_CHARGES_SERVICE, EventLogEntry } from '../../../core/api/parking.services';
 import { StatusBannerComponent } from '../../../shared/components/status-banner.component';
 
@@ -166,7 +167,7 @@ export class EventosCobrosComponent implements OnInit {
         this.lecturasManuales.set(eventos.filter(event => event.lectura_manual).length);
         this.cargando.set(false);
       },
-      error: () => { this.error.set('No se pudieron cargar eventos y cobros. Intenta nuevamente.'); this.cargando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar eventos y cobros. Intenta nuevamente.')); this.cargando.set(false); },
     });
   }
 
@@ -196,7 +197,7 @@ export class EventosCobrosComponent implements OnInit {
         this.confirmandoAnulacion.set(null);
         this.anulando.set(null);
       },
-      error: () => { this.error.set('No se pudo anular el cobro. Solo se pueden anular cobros pendientes.'); this.anulando.set(null); this.confirmandoAnulacion.set(null); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo anular el cobro. Solo se pueden anular cobros pendientes.')); this.anulando.set(null); this.confirmandoAnulacion.set(null); },
     });
   }
 

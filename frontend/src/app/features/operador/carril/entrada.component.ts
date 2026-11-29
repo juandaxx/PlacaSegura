@@ -1,8 +1,9 @@
 import { DecimalPipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { forkJoin, take } from 'rxjs';
-import { ENTRY_LANE_SERVICE, EntryResult, LaneOption, LaneOperator, LaneSite } from '../../../core/api/parking.services';
+import { mensajeDeError } from '../../../core/api/api-errors';
+import { AUTH_SERVICE, ENTRY_LANE_SERVICE, EntryResult, LaneOption, LaneSite } from '../../../core/api/parking.services';
+import { Usuario } from '../../../core/models/parking.models';
 import { CameraPanelComponent, DetectionBox } from '../../../shared/components/camera-panel.component';
 import { InfoRowComponent } from '../../../shared/components/info-row.component';
 import { PlateBadgeComponent } from '../../../shared/components/plate-badge.component';
@@ -89,13 +90,11 @@ import { isValidColombianPlate } from '../../../core/models/plate.validator';
             <label class="text-sm font-medium text-ink">Placa confirmada
               <input class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 uppercase" [value]="placaManual()" (input)="placaManual.set($any($event.target).value.toUpperCase())" maxlength="6" />
             </label>
-            <label class="text-sm font-medium text-ink">Operador
-              <select class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2" [value]="operadorId()" (change)="operadorId.set(+$any($event.target).value)">
-                @for (operator of operadores(); track operator.id) { <option [value]="operator.id">{{ operator.nombre }}</option> }
-              </select>
-            </label>
+            <div class="text-sm font-medium text-ink">Operador que confirma
+              <p class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 font-normal text-muted">{{ operador()?.nombre ?? 'Sin sesión activa' }}</p>
+            </div>
           </div>
-          <button class="mt-4 rounded-lg bg-primary px-4 py-2.5 font-semibold text-white disabled:opacity-50" [disabled]="procesando() || !isValidManualPlate() || !operadorId()" (click)="confirmarManual(pending)">Confirmar lectura</button>
+          <button class="mt-4 rounded-lg bg-primary px-4 py-2.5 font-semibold text-white disabled:opacity-50" [disabled]="procesando() || !isValidManualPlate() || !operador()" (click)="confirmarManual(pending)">Confirmar lectura</button>
         </article>
         }
       }
@@ -104,13 +103,14 @@ import { isValidColombianPlate } from '../../../core/models/plate.validator';
 })
 export class EntradaComponent implements OnInit {
   protected readonly recuadroPlaca: DetectionBox = { x: 16, y: 34, width: 68, height: 32 };
+  private readonly auth = inject(AUTH_SERVICE);
   private readonly laneService = inject(ENTRY_LANE_SERVICE);
   protected readonly sedes = signal<LaneSite[]>([]);
   protected readonly carriles = signal<LaneOption[]>([]);
-  protected readonly operadores = signal<LaneOperator[]>([]);
+  /** El backend registra la confirmacion manual a nombre del usuario de la sesion. */
+  protected readonly operador = signal<Usuario | null>(null);
   protected readonly sedeId = signal(0);
   protected readonly carrilId = signal(0);
-  protected readonly operadorId = signal(0);
   protected readonly placa = signal('ABC123');
   protected readonly placaManual = signal('');
   protected readonly confianza = signal(0.98);
@@ -121,16 +121,15 @@ export class EntradaComponent implements OnInit {
   protected readonly requiereManual = signal(false);
 
   ngOnInit(): void {
-    forkJoin({ sedes: this.laneService.sites(), operadores: this.laneService.operators() }).pipe(take(1)).subscribe({
-      next: ({ sedes, operadores }) => {
+    forkJoin({ sedes: this.laneService.sites(), usuario: this.auth.currentUser().pipe(take(1)) }).pipe(take(1)).subscribe({
+      next: ({ sedes, usuario }) => {
         this.sedes.set(sedes);
-        this.operadores.set(operadores);
-        this.operadorId.set(operadores[0]?.id ?? 0);
+        this.operador.set(usuario);
         this.sedeId.set(sedes[0]?.id ?? 0);
         if (sedes.length) this.cargarCarriles(sedes[0].id);
-        else this.cargandoCatalogo.set(false);
+        else { this.error.set('No hay sedes registradas.'); this.cargandoCatalogo.set(false); }
       },
-      error: () => { this.error.set('No se pudieron cargar sedes u operadores. Verifica la API y que haya datos activos.'); this.cargandoCatalogo.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar las sedes. Verifica la API y que haya datos activos.')); this.cargandoCatalogo.set(false); },
     });
   }
 
@@ -149,7 +148,7 @@ export class EntradaComponent implements OnInit {
     this.cargandoCatalogo.set(true);
     this.laneService.lanes(siteId).pipe(take(1)).subscribe({
       next: lanes => { this.carriles.set(lanes); this.carrilId.set(lanes[0]?.id ?? 0); this.cargandoCatalogo.set(false); },
-      error: () => { this.error.set('No se pudieron cargar los carriles de esta sede.'); this.cargandoCatalogo.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar los carriles de esta sede.')); this.cargandoCatalogo.set(false); },
     });
   }
 
@@ -165,10 +164,11 @@ export class EntradaComponent implements OnInit {
   }
 
   protected confirmarManual(pending: EntryResult): void {
-    if (!this.isValidManualPlate() || !this.operadorId()) return;
+    const operador = this.operador();
+    if (!this.isValidManualPlate() || !operador) return;
     this.procesando.set(true);
     this.error.set('');
-    this.laneService.confirmManual(pending.evento_id, this.placaManual(), this.operadorId()).pipe(take(1)).subscribe({
+    this.laneService.confirmManual(pending.evento_id, this.placaManual(), Number(operador.id)).pipe(take(1)).subscribe({
       next: result => this.aplicarResultado(result),
       error: error => this.mostrarError(error),
     });
@@ -182,9 +182,7 @@ export class EntradaComponent implements OnInit {
   }
 
   private mostrarError(error: unknown): void {
-    const response = error instanceof HttpErrorResponse ? error : null;
-    const messages = response?.error?.errors as Record<string, string[]> | undefined;
-    this.error.set(messages ? Object.values(messages).flat().join(' ') : (response?.error?.message ?? 'No se pudo registrar la lectura. Revisa la configuración de tarifas y cupos.'));
+    this.error.set(mensajeDeError(error, 'No se pudo registrar la lectura. Revisa la configuración de tarifas y cupos.'));
     this.procesando.set(false);
   }
 
