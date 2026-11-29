@@ -23,16 +23,6 @@
               {
                 "glob": "**/*",
                 "input": "public"
-              },
-              {
-                "glob": "worker.min.js",
-                "input": "node_modules/tesseract.js/dist",
-                "output": "assets/tesseract"
-              },
-              {
-                "glob": "tesseract-core-lstm.wasm*",
-                "input": "node_modules/tesseract.js-core",
-                "output": "assets/tesseract/core"
               }
             ],
             "styles": [

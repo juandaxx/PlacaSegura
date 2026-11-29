@@ -17,6 +17,26 @@ export interface EntryResult {
   readonly lectura_manual: boolean;
   readonly cobro: { readonly id: number; readonly valor: number; readonly estado: string; readonly franja: string; readonly tarifa_tipo_vehiculo: string } | null;
 }
+export interface ExitSession {
+  readonly placa: string;
+  readonly tipo_vehiculo: string;
+  readonly ingreso_fecha_hora: string;
+  readonly tiempo_estacionado: string;
+  readonly valor: number;
+  readonly estado_cobro: 'pendiente' | 'pagado' | 'vencido' | 'anulado';
+  readonly sede: string;
+  readonly carril: string;
+}
+export interface ExitResult {
+  readonly evento_id: number;
+  readonly placa: string;
+  readonly fecha_hora: string;
+  readonly barrera: 'abierta';
+}
+export interface ExitService {
+  lookup(plate: string): Observable<ExitSession | null>;
+  registerExit(plate: string): Observable<ExitResult>;
+}
 
 export interface AuthCredentials { readonly email: string; readonly password: string; }
 export interface AuthService {
@@ -39,13 +59,18 @@ export interface PaymentService { pendingCharge(plate: string): Observable<Cobro
 export const AUTH_SERVICE = new InjectionToken<AuthService>('AUTH_SERVICE');
 export const LANE_SERVICE = new InjectionToken<LaneService>('LANE_SERVICE');
 export const ENTRY_LANE_SERVICE = new InjectionToken<LaneService>('ENTRY_LANE_SERVICE');
+export const EXIT_SERVICE = new InjectionToken<ExitService>('EXIT_SERVICE');
 export const PARKING_CAPACITY_SERVICE = new InjectionToken<ParkingCapacityService>('PARKING_CAPACITY_SERVICE');
 export const PAYMENT_SERVICE = new InjectionToken<PaymentService>('PAYMENT_SERVICE');
 
 export class MockAuthService implements AuthService {
   private readonly user = new BehaviorSubject<Usuario | null>(null);
   currentUser(): Observable<Usuario | null> { return this.user.asObservable(); }
-  signIn(_credentials: AuthCredentials): Observable<Usuario | null> { return of(null); }
+  signIn(credentials: AuthCredentials): Observable<Usuario | null> {
+    const user: Usuario = { id: 1, nombre: 'Operador de demostración', email: credentials.email, rol: 'operador' };
+    this.user.next(user);
+    return of(user);
+  }
   signOut(): Observable<void> { this.user.next(null); return of(void 0); }
 }
 
@@ -119,6 +144,27 @@ export class MockLaneService implements LaneService {
     return of(lane === 'entrada' ? { abierta: true } : { abierta: false, motivo: 'Cobro pendiente' });
   }
 }
+export class MockExitService implements ExitService {
+  lookup(plate: string): Observable<ExitSession | null> {
+    const normalized = plate.trim().toUpperCase();
+    if (normalized === 'ABC123') return of({
+      placa: normalized, tipo_vehiculo: 'Automóvil', ingreso_fecha_hora: '28 nov 2026, 7:05 a. m.',
+      tiempo_estacionado: '1 h 15 min', valor: 5000, estado_cobro: 'pagado',
+      sede: 'Sede de demostración', carril: 'Carril de entrada 1',
+    });
+    if (normalized === 'XYZ987') return of({
+      placa: normalized, tipo_vehiculo: 'Automóvil', ingreso_fecha_hora: '28 nov 2026, 6:40 a. m.',
+      tiempo_estacionado: '1 h 40 min', valor: 8000, estado_cobro: 'pendiente',
+      sede: 'Sede de demostración', carril: 'Carril de entrada 1',
+    });
+    return of(null);
+  }
+
+  registerExit(plate: string): Observable<ExitResult> {
+    return of({ evento_id: Date.now(), placa: plate.trim().toUpperCase(), fecha_hora: new Date().toISOString(), barrera: 'abierta' });
+  }
+}
+
 export class HttpLaneService implements LaneService {
   private readonly http = inject(HttpClient);
   private readonly apiUrl = environment.apiUrl;
@@ -162,7 +208,8 @@ export class HttpPaymentService implements PaymentService {
 export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: MockAuthService },
   { provide: LANE_SERVICE, useClass: MockLaneService },
-  { provide: ENTRY_LANE_SERVICE, useClass: HttpLaneService },
+  { provide: ENTRY_LANE_SERVICE, useClass: MockLaneService },
+  { provide: EXIT_SERVICE, useClass: MockExitService },
   { provide: PARKING_CAPACITY_SERVICE, useClass: MockParkingCapacityService },
   { provide: PAYMENT_SERVICE, useClass: MockPaymentService },
 ];
