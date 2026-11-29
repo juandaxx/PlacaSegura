@@ -61,5 +61,14 @@ export const routes: Routes = [
       { path: '', loadComponent: () => import('./features/administracion/tarifas/tarifas.component').then(module => module.TarifasComponent) },
     ],
   },
+  {
+    path: 'eventos-cobros',
+    component: DashboardLayoutComponent,
+    canActivate: [authGuard, roleGuard],
+    data: { roles: ['operador', 'administrador'] },
+    children: [
+      { path: '', loadComponent: () => import('./features/administracion/eventos-cobros/eventos-cobros.component').then(module => module.EventosCobrosComponent) },
+    ],
+  },
   { path: '**', redirectTo: 'login' },
 ];

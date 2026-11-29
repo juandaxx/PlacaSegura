@@ -1,7 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { InjectionToken, Provider, inject } from '@angular/core';
 import { BehaviorSubject, Observable, catchError, map, of, tap, throwError } from 'rxjs';
-import { AppliedRate, Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
+import { AppliedRate, ChargeStatus, Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
 import { environment } from '../../../environments/environment';
 
 export interface LaneSite { readonly id: number; readonly nombre: string; }
@@ -98,6 +98,34 @@ export interface TarifaService {
   schedules(): Observable<HorarioFranja[]>;
   updateSchedule(id: number, start: string, end: string): Observable<HorarioFranja[]>;
 }
+export interface EventLogEntry {
+  readonly id: number;
+  readonly sede_id: number;
+  readonly carril_id: number;
+  readonly placa: string;
+  readonly tipo: 'ingreso' | 'salida';
+  readonly tipo_vehiculo: string;
+  readonly fecha_hora: string;
+  readonly confianza: number | null;
+  readonly lectura_manual: boolean;
+  readonly usuario_id: number | null;
+  readonly motivo: string;
+  readonly barrera: 'abierta' | 'cerrada';
+}
+export interface ChargeLogEntry extends Cobro {
+  readonly id: number;
+  readonly sede_id: number;
+  readonly diaOperativo: string;
+  readonly evento_ingreso_id: number;
+  readonly tarifa: { readonly id: number; readonly tipo_vehiculo: string; readonly franja: NombreFranja };
+}
+export interface EventFilters { readonly placa?: string; readonly fecha?: string; readonly tipo?: 'ingreso' | 'salida'; }
+export interface ChargeFilters { readonly placa?: string; readonly fecha?: string; readonly estado?: ChargeStatus; }
+export interface EventsAndChargesService {
+  events(filters: EventFilters): Observable<EventLogEntry[]>;
+  charges(filters: ChargeFilters): Observable<ChargeLogEntry[]>;
+  cancelCharge(id: number): Observable<ChargeLogEntry>;
+}
 
 export const AUTH_SERVICE = new InjectionToken<AuthService>('AUTH_SERVICE');
 export const LANE_SERVICE = new InjectionToken<LaneService>('LANE_SERVICE');
@@ -106,6 +134,7 @@ export const EXIT_SERVICE = new InjectionToken<ExitService>('EXIT_SERVICE');
 export const PARKING_CAPACITY_SERVICE = new InjectionToken<ParkingCapacityService>('PARKING_CAPACITY_SERVICE');
 export const PAYMENT_SERVICE = new InjectionToken<PaymentService>('PAYMENT_SERVICE');
 export const TARIFF_SERVICE = new InjectionToken<TarifaService>('TARIFF_SERVICE');
+export const EVENTS_AND_CHARGES_SERVICE = new InjectionToken<EventsAndChargesService>('EVENTS_AND_CHARGES_SERVICE');
 
 export class MockAuthService implements AuthService {
   private readonly user = new BehaviorSubject<Usuario | null>(null);
@@ -450,6 +479,74 @@ export class HttpTarifaService implements TarifaService {
   }
 }
 
+export class MockEventsAndChargesService implements EventsAndChargesService {
+  private readonly eventRows: EventLogEntry[] = [
+    { id: 501, sede_id: 1, carril_id: 1, placa: 'ABC123', tipo: 'ingreso', tipo_vehiculo: 'carro', fecha_hora: '2026-11-29T08:05:00-05:00', confianza: 0.98, lectura_manual: false, usuario_id: 1, motivo: 'OK', barrera: 'abierta' },
+    { id: 502, sede_id: 1, carril_id: 2, placa: 'XYZ12A', tipo: 'ingreso', tipo_vehiculo: 'moto', fecha_hora: '2026-11-29T08:37:00-05:00', confianza: 0.54, lectura_manual: true, usuario_id: 1, motivo: 'OK', barrera: 'abierta' },
+    { id: 503, sede_id: 1, carril_id: 3, placa: 'DEF456', tipo: 'salida', tipo_vehiculo: 'carro', fecha_hora: '2026-11-29T09:12:00-05:00', confianza: 0.96, lectura_manual: false, usuario_id: 1, motivo: 'OK', barrera: 'abierta' },
+    { id: 504, sede_id: 1, carril_id: 1, placa: 'JKL789', tipo: 'ingreso', tipo_vehiculo: 'carro', fecha_hora: '2026-11-28T22:48:00-05:00', confianza: 0.72, lectura_manual: false, usuario_id: null, motivo: 'LECTURA_MANUAL', barrera: 'cerrada' },
+    { id: 505, sede_id: 1, carril_id: 3, placa: 'MNO234', tipo: 'salida', tipo_vehiculo: 'carro', fecha_hora: '2026-11-28T20:31:00-05:00', confianza: 0.99, lectura_manual: false, usuario_id: 1, motivo: 'OK', barrera: 'abierta' },
+  ];
+  private chargeRows: ChargeLogEntry[] = [
+    { id: 801, sede_id: 1, placa: 'ABC123', diaOperativo: '2026-11-29', estado: 'pendiente', valor: 5000, tarifaAplicada: 'diurna', evento_ingreso_id: 501, tarifa: { id: 1, tipo_vehiculo: 'carro', franja: 'diurna' }, sede: 'Sede principal' },
+    { id: 802, sede_id: 1, placa: 'DEF456', diaOperativo: '2026-11-29', estado: 'pagado', valor: 7000, tarifaAplicada: 'nocturna', evento_ingreso_id: 498, tarifa: { id: 2, tipo_vehiculo: 'carro', franja: 'nocturna' }, sede: 'Sede principal' },
+    { id: 803, sede_id: 1, placa: 'GHI321', diaOperativo: '2026-11-28', estado: 'vencido', valor: 9000, tarifaAplicada: 'diurna', evento_ingreso_id: 477, tarifa: { id: 3, tipo_vehiculo: 'moto', franja: 'diurna' }, sede: 'Sede principal' },
+    { id: 804, sede_id: 1, placa: 'MNO234', diaOperativo: '2026-11-28', estado: 'anulado', valor: 0, tarifaAplicada: 'nocturna', evento_ingreso_id: 466, tarifa: { id: 4, tipo_vehiculo: 'carro', franja: 'nocturna' }, sede: 'Sede principal' },
+  ];
+
+  events(filters: EventFilters): Observable<EventLogEntry[]> {
+    const plate = filters.placa?.trim().toUpperCase();
+    return of(this.eventRows.filter(row => (!plate || row.placa === plate)
+      && (!filters.fecha || row.fecha_hora.startsWith(filters.fecha))
+      && (!filters.tipo || row.tipo === filters.tipo)));
+  }
+
+  charges(filters: ChargeFilters): Observable<ChargeLogEntry[]> {
+    const plate = filters.placa?.trim().toUpperCase();
+    return of(this.chargeRows.filter(row => (!plate || row.placa === plate)
+      && (!filters.fecha || row.diaOperativo === filters.fecha)
+      && (!filters.estado || row.estado === filters.estado)).map(row => ({ ...row, tarifa: { ...row.tarifa } })));
+  }
+
+  cancelCharge(id: number): Observable<ChargeLogEntry> {
+    const charge = this.chargeRows.find(row => row.id === id);
+    if (!charge) return throwError(() => new Error('No se encontró el cobro.'));
+    if (charge.estado !== 'pendiente') return throwError(() => new Error('Solo se pueden anular cobros pendientes.'));
+    const updated = { ...charge, estado: 'anulado' as const };
+    this.chargeRows = this.chargeRows.map(row => row.id === id ? updated : row);
+    return of({ ...updated, tarifa: { ...updated.tarifa } });
+  }
+}
+
+export class HttpEventsAndChargesService implements EventsAndChargesService {
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = environment.apiUrl;
+
+  events(filters: EventFilters): Observable<EventLogEntry[]> {
+    let params = new HttpParams().set('per_page', 100);
+    if (filters.placa) params = params.set('placa', filters.placa.trim().toUpperCase());
+    if (filters.fecha) params = params.set('fecha', filters.fecha);
+    if (filters.tipo) params = params.set('tipo', filters.tipo);
+    return this.http.get<{ data: EventLogEntry[] }>(`${this.apiUrl}/eventos`, { params }).pipe(map(response => response.data));
+  }
+
+  charges(filters: ChargeFilters): Observable<ChargeLogEntry[]> {
+    let params = new HttpParams().set('per_page', 100);
+    if (filters.placa) params = params.set('placa', filters.placa.trim().toUpperCase());
+    if (filters.fecha) params = params.set('fecha', filters.fecha);
+    if (filters.estado) params = params.set('estado', filters.estado);
+    return this.http.get<{ data: Array<Omit<ChargeLogEntry, 'diaOperativo' | 'tarifaAplicada' | 'tipoVehiculo' | 'sede'> & { dia_operativo: string; tarifa: ChargeLogEntry['tarifa'] }> }>(`${this.apiUrl}/cobros`, { params })
+      .pipe(map(response => response.data.map(row => ({
+        ...row, diaOperativo: row.dia_operativo, tarifaAplicada: row.tarifa.franja, tipoVehiculo: row.tarifa.tipo_vehiculo,
+      }))));
+  }
+
+  cancelCharge(id: number): Observable<ChargeLogEntry> {
+    return this.http.patch<ChargeLogEntry | { data: ChargeLogEntry }>(`${this.apiUrl}/cobros/${id}/anular`, {})
+      .pipe(map(response => 'data' in response ? response.data : response));
+  }
+}
+
 export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: MockAuthService },
   { provide: LANE_SERVICE, useClass: MockLaneService },
@@ -458,6 +555,7 @@ export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: PARKING_CAPACITY_SERVICE, useClass: MockParkingCapacityService },
   { provide: PAYMENT_SERVICE, useClass: MockPaymentService },
   { provide: TARIFF_SERVICE, useClass: MockTarifaService },
+  { provide: EVENTS_AND_CHARGES_SERVICE, useClass: MockEventsAndChargesService },
 ];
 export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: HttpAuthService },
@@ -466,4 +564,5 @@ export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: PARKING_CAPACITY_SERVICE, useClass: HttpParkingCapacityService },
   { provide: PAYMENT_SERVICE, useClass: HttpPaymentService },
   { provide: TARIFF_SERVICE, useClass: HttpTarifaService },
+  { provide: EVENTS_AND_CHARGES_SERVICE, useClass: HttpEventsAndChargesService },
 ];

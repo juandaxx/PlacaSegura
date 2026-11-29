@@ -60,7 +60,7 @@ export class SidebarComponent {
   ];
   protected readonly adminItems: NavigationItem[] = [
     { label: 'Tarifas', icon: '◷', available: true, route: '/tarifas' },
-    { label: 'Eventos y cobros', icon: '▤', available: false },
+    { label: 'Eventos y cobros', icon: '▤', available: true, route: '/eventos-cobros' },
     { label: 'Usuarios', icon: '♙', available: false },
     { label: 'Configuración', icon: '⚙', available: false },
   ];
