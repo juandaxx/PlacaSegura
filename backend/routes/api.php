@@ -24,6 +24,7 @@ Route::middleware('auth.token')->group(function (): void {
 // F-01, F-02, F-05, F-06, F-07 Carril de entrada y salida (operador)
 Route::post('/accesos/ingreso', [AccesoController::class, 'ingreso']);
 Route::post('/accesos/salida', [AccesoController::class, 'salida']);
+Route::get('/accesos/estancia', [AccesoController::class, 'estancia']);
 Route::patch('/eventos/{evento}/placa', [EventoController::class, 'validarPlaca'])->whereNumber('evento');
 Route::get('/carriles', [CarrilController::class, 'index']);
 Route::get('/operadores', [OperadorController::class, 'index']);

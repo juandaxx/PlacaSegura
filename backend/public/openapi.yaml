@@ -195,6 +195,100 @@ paths:
         '422':
           $ref: '#/components/responses/ErrorValidacion'
 
+  /accesos/estancia:
+    get:
+      tags: [Carril]
+      operationId: consultarEstancia
+      summary: Consultar un vehículo antes de su salida
+      description: |
+        **Rol:** operador.
+
+        Muestra cuándo entró el vehículo, cuánto lleva, su último cobro en la sede y qué decidiría el
+        carril de salida en este momento (`salida`). No registra nada: la salida se registra con
+        `POST /accesos/salida`, que vuelve a decidir con la confianza de la lectura.
+
+        El vehículo está adentro si su último paso con barrera abierta en la sede es un ingreso; es la
+        misma regla de los cupos ocupados. Los rechazos (lectura manual pendiente, sin cupo, salida con
+        cobro pendiente) no cuentan como paso.
+      parameters:
+        - name: placa
+          in: query
+          required: true
+          description: Placa del vehículo; se normaliza (`abc-123` es `ABC123`).
+          schema:
+            type: string
+            example: ABC123
+        - $ref: '#/components/parameters/SedeObligatoria'
+      responses:
+        '200':
+          description: El vehículo está dentro de la sede.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Estancia'
+              examples:
+                cobroPendiente:
+                  summary: Todavía no ha pagado
+                  value:
+                    placa: ABC123
+                    sede_id: 1
+                    tipo_vehiculo: carro
+                    ingreso: { evento_id: 120, carril_id: 1, fecha_hora: '2026-11-20T08:00:00-05:00', lectura_manual: false }
+                    minutos_dentro: 90
+                    cobro: { id: 41, valor: 5000, estado: pendiente, franja: diurna, dia_operativo: '2026-11-20', pase_vigente_hasta: null }
+                    salida: { barrera: cerrada, motivo: COBRO_PENDIENTE }
+                pagado:
+                  summary: Pagó el cobro del día
+                  value:
+                    placa: ABC123
+                    sede_id: 1
+                    tipo_vehiculo: carro
+                    ingreso: { evento_id: 120, carril_id: 1, fecha_hora: '2026-11-20T08:00:00-05:00', lectura_manual: false }
+                    minutos_dentro: 150
+                    cobro: { id: 41, valor: 5000, estado: pagado, franja: diurna, dia_operativo: '2026-11-20', pase_vigente_hasta: '2026-11-21T05:59:59-05:00' }
+                    salida: { barrera: abierta, motivo: PASE_VIGENTE }
+        '404':
+          description: La placa no tiene un ingreso activo en la sede.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: No hay un ingreso activo de la placa ABC123 en esta sede.
+        '422':
+          $ref: '#/components/responses/ErrorValidacion'
+
+  /carriles:
+    get:
+      tags: [Carril]
+      operationId: listarCarriles
+      summary: Ver los carriles de entrada o de salida de una sede
+      description: |
+        **Rol:** operador y administrador.
+
+        La pantalla del carril los usa para elegir dónde se registra la lectura. No se pagina.
+      parameters:
+        - $ref: '#/components/parameters/SedeObligatoria'
+        - name: tipo
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [entrada, salida]
+      responses:
+        '200':
+          description: Los carriles de la sede, del tipo pedido.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Carril'
+              example:
+                - { id: 2, sede_id: 1, nombre: Salida 1, tipo: salida }
+        '422':
+          $ref: '#/components/responses/ErrorValidacion'
+
   /eventos/{id}/placa:
     patch:
       tags: [Carril]
@@ -1586,6 +1680,90 @@ components:
           type: integer
           description: Porcentaje de ocupación desde el que el dashboard alerta.
           example: 90
+
+    Carril:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 2
+        sede_id:
+          type: integer
+          example: 1
+        nombre:
+          type: string
+          example: Salida 1
+        tipo:
+          type: string
+          enum: [entrada, salida]
+
+    Estancia:
+      type: object
+      properties:
+        placa:
+          type: string
+          example: ABC123
+        sede_id:
+          type: integer
+          example: 1
+        tipo_vehiculo:
+          type: string
+          example: carro
+        ingreso:
+          type: object
+          description: Evento con el que entró el vehículo.
+          properties:
+            evento_id:
+              type: integer
+              example: 120
+            carril_id:
+              type: integer
+              example: 1
+            fecha_hora:
+              type: string
+              format: date-time
+              example: '2026-11-20T08:00:00-05:00'
+            lectura_manual:
+              type: boolean
+        minutos_dentro:
+          type: integer
+          description: Minutos desde el ingreso hasta la consulta.
+          example: 90
+        cobro:
+          type: object
+          nullable: true
+          description: Último cobro de la placa en la sede (el mismo que revisa la salida); null si no tiene.
+          properties:
+            id:
+              type: integer
+              example: 41
+            valor:
+              type: number
+              example: 5000
+            estado:
+              $ref: '#/components/schemas/EstadoCobro'
+            franja:
+              $ref: '#/components/schemas/Franja'
+            dia_operativo:
+              type: string
+              format: date
+              example: '2026-11-20'
+            pase_vigente_hasta:
+              type: string
+              format: date-time
+              nullable: true
+              description: Fin del día operativo del cobro; solo cuando `salida.motivo` es `PASE_VIGENTE`.
+              example: '2026-11-21T05:59:59-05:00'
+        salida:
+          type: object
+          description: Lo que decidiría el carril de salida ahora, sin contar la confianza de la lectura.
+          properties:
+            barrera:
+              type: string
+              enum: [abierta, cerrada]
+            motivo:
+              type: string
+              enum: [OK, PASE_VIGENTE, COBRO_PENDIENTE]
 
     ActualizarConfiguracion:
       type: object

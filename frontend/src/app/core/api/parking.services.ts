@@ -1,11 +1,11 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { InjectionToken, Provider, inject } from '@angular/core';
 import { BehaviorSubject, Observable, catchError, forkJoin, map, of, tap, throwError } from 'rxjs';
-import { ChargeStatus, Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
+import { AppliedRate, ChargeStatus, Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
 import { environment } from '../../../environments/environment';
 
 export interface LaneSite { readonly id: number; readonly nombre: string; }
-export interface LaneOption { readonly id: number; readonly sede_id: number; readonly nombre: string; readonly tipo: 'entrada'; }
+export interface LaneOption { readonly id: number; readonly sede_id: number; readonly nombre: string; readonly tipo: 'entrada' | 'salida'; }
 export interface LaneOperator { readonly id: number; readonly nombre: string; readonly rol: 'operador'; }
 export interface EntryReading { readonly placa: string; readonly confianza: number; readonly sede_id: number; readonly carril_id: number; }
 export interface EntryResult {
@@ -17,25 +17,34 @@ export interface EntryResult {
   readonly lectura_manual: boolean;
   readonly cobro: { readonly id: number; readonly valor: number; readonly estado: string; readonly franja: string; readonly tarifa_tipo_vehiculo: string } | null;
 }
+/** Vehículo dentro de la sede, tal como lo devuelve GET /api/accesos/estancia. */
 export interface ExitSession {
   readonly placa: string;
+  readonly sede_id: number;
   readonly tipo_vehiculo: string;
-  readonly ingreso_fecha_hora: string;
-  readonly tiempo_estacionado: string;
-  readonly valor: number;
-  readonly estado_cobro: 'pendiente' | 'pagado' | 'vencido' | 'anulado';
-  readonly sede: string;
-  readonly carril: string;
+  readonly ingreso: { readonly evento_id: number; readonly carril_id: number; readonly fecha_hora: string; readonly lectura_manual: boolean };
+  readonly minutos_dentro: number;
+  readonly cobro: {
+    readonly id: number;
+    readonly valor: number;
+    readonly estado: ChargeStatus;
+    readonly franja: AppliedRate;
+    readonly dia_operativo: string;
+    readonly pase_vigente_hasta: string | null;
+  } | null;
+  /** Lo que decidiría el carril de salida ahora, sin contar la confianza de la lectura. */
+  readonly salida: { readonly barrera: 'abierta' | 'cerrada'; readonly motivo: 'OK' | 'PASE_VIGENTE' | 'COBRO_PENDIENTE' };
 }
-export interface ExitResult {
-  readonly evento_id: number;
-  readonly placa: string;
-  readonly fecha_hora: string;
-  readonly barrera: 'abierta';
-}
+/** La salida responde igual que el ingreso (ResultadoAcceso). */
+export type ExitResult = EntryResult;
 export interface ExitService {
-  lookup(plate: string): Observable<ExitSession | null>;
-  registerExit(plate: string): Observable<ExitResult>;
+  sites(): Observable<LaneSite[]>;
+  /** Carriles de salida de la sede. */
+  lanes(siteId: number): Observable<LaneOption[]>;
+  /** null si la placa no tiene un ingreso activo en la sede. */
+  lookup(plate: string, siteId: number): Observable<ExitSession | null>;
+  registerExit(reading: EntryReading): Observable<ExitResult>;
+  confirmManual(eventId: number, plate: string, operatorId: number): Observable<ExitResult>;
 }
 
 export interface AuthCredentials { readonly email: string; readonly password: string; }
@@ -299,24 +308,81 @@ export class MockLaneService implements LaneService {
     return of(lane === 'entrada' ? { abierta: true } : { abierta: false, motivo: 'Cobro pendiente' });
   }
 }
+function estanciaDePrueba(placa: string, estado: ChargeStatus, valor: number, motivo: ExitSession['salida']['motivo']): ExitSession {
+  return {
+    placa, sede_id: 1, tipo_vehiculo: 'carro',
+    ingreso: { evento_id: 501, carril_id: 1, fecha_hora: '2026-11-29T07:05:00-05:00', lectura_manual: false },
+    minutos_dentro: 75,
+    cobro: { id: 801, valor, estado, franja: 'diurna', dia_operativo: '2026-11-29', pase_vigente_hasta: estado === 'pagado' ? '2026-11-30T05:59:59-05:00' : null },
+    salida: { barrera: motivo === 'COBRO_PENDIENTE' ? 'cerrada' : 'abierta', motivo },
+  };
+}
+
+/** Imita las reglas del backend: ABC123 ya pagó y XYZ987 tiene el cobro pendiente. */
 export class MockExitService implements ExitService {
-  lookup(plate: string): Observable<ExitSession | null> {
-    const normalized = plate.trim().toUpperCase();
-    if (normalized === 'ABC123') return of({
-      placa: normalized, tipo_vehiculo: 'Automóvil', ingreso_fecha_hora: '28 nov 2026, 7:05 a. m.',
-      tiempo_estacionado: '1 h 15 min', valor: 5000, estado_cobro: 'pagado',
-      sede: 'Sede de demostración', carril: 'Carril de entrada 1',
-    });
-    if (normalized === 'XYZ987') return of({
-      placa: normalized, tipo_vehiculo: 'Automóvil', ingreso_fecha_hora: '28 nov 2026, 6:40 a. m.',
-      tiempo_estacionado: '1 h 40 min', valor: 8000, estado_cobro: 'pendiente',
-      sede: 'Sede de demostración', carril: 'Carril de entrada 1',
-    });
-    return of(null);
+  private readonly sessions = new Map<string, ExitSession>([
+    ['ABC123', estanciaDePrueba('ABC123', 'pagado', 5000, 'PASE_VIGENTE')],
+    ['XYZ987', estanciaDePrueba('XYZ987', 'pendiente', 8000, 'COBRO_PENDIENTE')],
+  ]);
+
+  sites(): Observable<LaneSite[]> { return of([{ id: 1, nombre: 'Sede de demostración' }]); }
+  lanes(siteId: number): Observable<LaneOption[]> { return of([{ id: 2, sede_id: siteId, nombre: 'Carril de salida 1', tipo: 'salida' }]); }
+
+  lookup(plate: string, _siteId: number): Observable<ExitSession | null> {
+    const session = this.sessions.get(plate.trim().toUpperCase());
+    return of(session ? { ...session } : null);
   }
 
-  registerExit(plate: string): Observable<ExitResult> {
-    return of({ evento_id: Date.now(), placa: plate.trim().toUpperCase(), fecha_hora: new Date().toISOString(), barrera: 'abierta' });
+  registerExit(reading: EntryReading): Observable<ExitResult> {
+    if (reading.confianza < 0.8) {
+      return of({ evento_id: Date.now(), barrera: 'cerrada', motivo: 'LECTURA_MANUAL', placa: reading.placa, tipo_vehiculo: 'carro', lectura_manual: false, cobro: null });
+    }
+    return of(this.decidir(reading.placa.trim().toUpperCase(), Date.now(), false));
+  }
+
+  confirmManual(eventId: number, plate: string, _operatorId: number): Observable<ExitResult> {
+    return of(this.decidir(plate.trim().toUpperCase(), eventId, true));
+  }
+
+  private decidir(plate: string, eventId: number, manual: boolean): ExitResult {
+    const session = this.sessions.get(plate);
+    const motivo = session?.salida.motivo ?? 'OK';
+    const barrera = motivo === 'COBRO_PENDIENTE' ? 'cerrada' : 'abierta';
+    if (barrera === 'abierta') this.sessions.delete(plate);
+    const cobro = session?.cobro
+      ? { id: session.cobro.id, valor: session.cobro.valor, estado: session.cobro.estado, franja: session.cobro.franja, tarifa_tipo_vehiculo: session.tipo_vehiculo }
+      : null;
+    return { evento_id: eventId, barrera, motivo, placa: plate, tipo_vehiculo: session?.tipo_vehiculo ?? 'carro', lectura_manual: manual, cobro };
+  }
+}
+
+export class HttpExitService implements ExitService {
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = environment.apiUrl;
+
+  sites(): Observable<LaneSite[]> {
+    return this.http.get<{ sedes: LaneSite[] }>(`${this.apiUrl}/dashboard/sedes`).pipe(map(response => response.sedes));
+  }
+
+  lanes(siteId: number): Observable<LaneOption[]> {
+    const params = new HttpParams().set('sede_id', siteId).set('tipo', 'salida');
+    return this.http.get<LaneOption[]>(`${this.apiUrl}/carriles`, { params });
+  }
+
+  lookup(plate: string, siteId: number): Observable<ExitSession | null> {
+    const params = new HttpParams().set('placa', plate.trim().toUpperCase()).set('sede_id', siteId);
+    return this.http.get<ExitSession>(`${this.apiUrl}/accesos/estancia`, { params }).pipe(
+      // 404: la placa no tiene un ingreso activo en la sede.
+      catchError(error => error instanceof HttpErrorResponse && error.status === 404 ? of(null) : throwError(() => error)),
+    );
+  }
+
+  registerExit(reading: EntryReading): Observable<ExitResult> {
+    return this.http.post<ExitResult>(`${this.apiUrl}/accesos/salida`, reading);
+  }
+
+  confirmManual(eventId: number, plate: string, operatorId: number): Observable<ExitResult> {
+    return this.http.patch<ExitResult>(`${this.apiUrl}/eventos/${eventId}/placa`, { placa: plate, usuario_id: operatorId });
   }
 }
 
@@ -727,6 +793,7 @@ export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: HttpAuthService },
   { provide: LANE_SERVICE, useClass: HttpLaneService },
   { provide: ENTRY_LANE_SERVICE, useClass: HttpLaneService },
+  { provide: EXIT_SERVICE, useClass: HttpExitService },
   { provide: PARKING_CAPACITY_SERVICE, useClass: HttpParkingCapacityService },
   { provide: PAYMENT_SERVICE, useClass: HttpPaymentService },
   { provide: TARIFF_SERVICE, useClass: HttpTarifaService },

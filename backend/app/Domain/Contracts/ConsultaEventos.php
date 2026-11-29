@@ -19,4 +19,11 @@ interface ConsultaEventos
      * @return Pagina<EventoAcceso>
      */
     public function listar(FiltroEventos $filtro, int $pagina, int $porPagina): Pagina;
+
+    /**
+     * Ultimo paso real de la placa por la sede: el evento mas reciente con la
+     * barrera abierta (los rechazos no cuentan). Si es un ingreso, el vehiculo
+     * esta adentro; es la misma regla con la que se cuentan los cupos ocupados.
+     */
+    public function ultimoPasoDe(string $placa, int $sedeId): ?EventoAcceso;
 }

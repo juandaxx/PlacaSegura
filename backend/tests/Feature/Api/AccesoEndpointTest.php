@@ -7,11 +7,13 @@ use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\IniciaSesion;
 use Tests\Dobles\RelojFijo;
 use Tests\TestCase;
 
 class AccesoEndpointTest extends TestCase
 {
+    use IniciaSesion;
     use RefreshDatabase;
 
     private RelojFijo $reloj;
@@ -64,6 +66,8 @@ class AccesoEndpointTest extends TestCase
             'nombre' => 'Operador Carril', 'email' => 'operador@placasegura.test',
             'password' => bcrypt('secret'), 'rol' => 'operador', 'activo' => true,
         ]);
+        // Las rutas del carril exigen sesion: se usa la del operador del escenario.
+        $this->withToken($this->tokenDe('operador@placasegura.test', 'secret'));
     }
 
     // Escenarios minimos de la demo (seccion 7.2 del enunciado)
@@ -291,6 +295,100 @@ class AccesoEndpointTest extends TestCase
 
         $this->assertDatabaseCount('eventos_acceso', 0);
         $this->assertDatabaseCount('cobros', 0);
+    }
+
+    // F-05: consulta del vehiculo en el carril de salida
+
+    public function test_la_estancia_muestra_el_cobro_pendiente_y_que_la_barrera_no_abriria(): void
+    {
+        $cobroId = $this->ingreso('ABC123')->json('cobro.id');
+        $this->reloj->fijar('2026-11-20 09:30:00');
+
+        $this->estancia('abc-123')
+            ->assertOk()
+            ->assertJsonPath('placa', 'ABC123')
+            ->assertJsonPath('tipo_vehiculo', 'carro')
+            ->assertJsonPath('ingreso.carril_id', $this->entradaId)
+            ->assertJsonPath('ingreso.fecha_hora', '2026-11-20T08:00:00-05:00')
+            ->assertJsonPath('minutos_dentro', 90)
+            ->assertJsonPath('cobro.id', $cobroId)
+            ->assertJsonPath('cobro.valor', 5000)
+            ->assertJsonPath('cobro.estado', 'pendiente')
+            ->assertJsonPath('cobro.pase_vigente_hasta', null)
+            ->assertJsonPath('salida.barrera', 'cerrada')
+            ->assertJsonPath('salida.motivo', 'COBRO_PENDIENTE');
+
+        // Consultar no registra eventos; un intento de salida rechazado no saca al vehiculo.
+        $this->assertDatabaseCount('eventos_acceso', 1);
+        $this->salida('ABC123')->assertJsonPath('barrera', 'cerrada');
+        $this->estancia('ABC123')->assertOk()->assertJsonPath('salida.motivo', 'COBRO_PENDIENTE');
+    }
+
+    public function test_despues_de_pagar_la_estancia_muestra_el_pase_y_al_salir_termina(): void
+    {
+        $cobroId = $this->ingreso('ABC123')->json('cobro.id');
+        $this->pagar($cobroId)->assertCreated();
+
+        $this->estancia('ABC123')
+            ->assertOk()
+            ->assertJsonPath('cobro.estado', 'pagado')
+            ->assertJsonPath('cobro.pase_vigente_hasta', '2026-11-21T05:59:59-05:00')
+            ->assertJsonPath('salida.barrera', 'abierta')
+            ->assertJsonPath('salida.motivo', 'PASE_VIGENTE');
+
+        $this->salida('ABC123')->assertJsonPath('barrera', 'abierta');
+
+        $this->estancia('ABC123')
+            ->assertNotFound()
+            ->assertJsonPath('message', 'No hay un ingreso activo de la placa ABC123 en esta sede.');
+    }
+
+    public function test_una_moto_sin_cobro_por_pagar_puede_salir(): void
+    {
+        $this->ingreso('XYZ12A');
+
+        $this->estancia('XYZ12A')
+            ->assertOk()
+            ->assertJsonPath('tipo_vehiculo', 'moto')
+            ->assertJsonPath('cobro.valor', 0)
+            ->assertJsonPath('salida.barrera', 'abierta')
+            ->assertJsonPath('salida.motivo', 'OK');
+    }
+
+    public function test_sin_ingreso_activo_la_estancia_responde_404(): void
+    {
+        $this->estancia('XYZ999')->assertNotFound();
+
+        // Una lectura pendiente de validacion manual no abrio la barrera: el vehiculo no entro.
+        $this->ingreso('DEF456', 0.40)->assertJsonPath('motivo', 'LECTURA_MANUAL');
+        $this->estancia('DEF456')->assertNotFound();
+
+        // Otra sede no ve el ingreso.
+        $this->ingreso('ABC123');
+        $otraSedeId = DB::table('sedes')->insertGetId(['nombre' => 'Sede Norte', 'direccion' => 'Calle 9']);
+        $this->getJson("/api/accesos/estancia?placa=ABC123&sede_id={$otraSedeId}")->assertNotFound();
+
+        $this->getJson('/api/accesos/estancia?placa=ABC123')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['sede_id']);
+    }
+
+    public function test_lista_los_carriles_de_salida_de_la_sede(): void
+    {
+        $this->getJson("/api/carriles?sede_id={$this->sedeId}&tipo=salida")
+            ->assertOk()
+            ->assertJsonCount(1)
+            ->assertJsonPath('0.id', $this->salidaId)
+            ->assertJsonPath('0.tipo', 'salida');
+
+        $this->getJson("/api/carriles?sede_id={$this->sedeId}&tipo=otro")
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['tipo']);
+    }
+
+    private function estancia(string $placa): TestResponse
+    {
+        return $this->getJson('/api/accesos/estancia?'.http_build_query(['placa' => $placa, 'sede_id' => $this->sedeId]));
     }
 
     private function ingreso(string $placa, float $confianza = 0.95): TestResponse

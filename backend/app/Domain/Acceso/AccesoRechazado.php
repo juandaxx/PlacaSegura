@@ -15,6 +15,8 @@ final class AccesoRechazado extends DomainException
 
     public const EVENTO_YA_VALIDADO = 'evento_ya_validado';
 
+    public const SIN_INGRESO_ACTIVO = 'sin_ingreso_activo';
+
     private function __construct(public readonly string $motivo, string $mensaje)
     {
         parent::__construct($mensaje);
@@ -36,5 +38,10 @@ final class AccesoRechazado extends DomainException
     public static function eventoYaValidado(int $eventoId): self
     {
         return new self(self::EVENTO_YA_VALIDADO, "El evento {$eventoId} no está pendiente de validación manual.");
+    }
+
+    public static function sinIngresoActivo(string $placa): self
+    {
+        return new self(self::SIN_INGRESO_ACTIVO, "No hay un ingreso activo de la placa {$placa} en esta sede.");
     }
 }
