@@ -13,7 +13,7 @@ class CarrilController extends Controller
     {
         $filtros = $request->validate([
             'sede_id' => ['required', 'integer', Rule::exists('sedes', 'id')],
-            'tipo' => ['required', Rule::in(['entrada'])],
+            'tipo' => ['required', Rule::in(['entrada', 'salida'])],
         ]);
 
         return Carril::query()

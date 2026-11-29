@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { Cobro } from '../models/parking.models';
 import {
-  ChargeLogEntry, HttpEventsAndChargesService, HttpPaymentService, HttpSystemConfigurationService, HttpUsersService,
+  ChargeLogEntry, ExitSession, HttpEventsAndChargesService, HttpExitService, HttpPaymentService, HttpSystemConfigurationService, HttpUsersService,
   SystemConfiguration, UsuarioGestion, cumpleReglaTarifaNocturna,
 } from './parking.services';
 
@@ -102,6 +102,57 @@ describe('Servicios HTTP de usuarios y configuración', () => {
     editar.flush({ data: { id: 7, nombre: 'Ana', email: 'ana@placasegura.test', rol: 'operador', activo: false } });
 
     expect(resultado).toMatchObject({ id: 7, activo: false });
+  });
+});
+
+describe('HttpExitService', () => {
+  let http: HttpTestingController;
+  let service: HttpExitService;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    http = TestBed.inject(HttpTestingController);
+    service = TestBed.runInInjectionContext(() => new HttpExitService());
+  });
+
+  afterEach(() => http.verify());
+
+  it('consulta la estancia por placa y sede', () => {
+    let resultado: ExitSession | null | undefined;
+
+    service.lookup(' abc123 ', 1).subscribe(session => resultado = session);
+    const consulta = http.expectOne(request => request.url.endsWith('/accesos/estancia'));
+    expect(consulta.request.params.get('placa')).toBe('ABC123');
+    expect(consulta.request.params.get('sede_id')).toBe('1');
+    consulta.flush({ placa: 'ABC123', salida: { barrera: 'cerrada', motivo: 'COBRO_PENDIENTE' } });
+
+    expect(resultado?.salida.motivo).toBe('COBRO_PENDIENTE');
+  });
+
+  it('sin ingreso activo (404) devuelve null y otros errores se propagan', () => {
+    let sinIngreso: ExitSession | null | undefined;
+    let fallo: unknown;
+
+    service.lookup('JKL789', 1).subscribe(session => sinIngreso = session);
+    http.expectOne(request => request.url.endsWith('/accesos/estancia')).flush({ message: 'No hay un ingreso activo.' }, { status: 404, statusText: 'Not Found' });
+    expect(sinIngreso).toBeNull();
+
+    service.lookup('JKL789', 1).subscribe({ error: error => fallo = error });
+    http.expectOne(request => request.url.endsWith('/accesos/estancia')).flush({}, { status: 500, statusText: 'Error' });
+    expect(fallo).toBeTruthy();
+  });
+
+  it('pide los carriles de salida y registra la salida en el carril elegido', () => {
+    service.lanes(1).subscribe();
+    const carriles = http.expectOne(request => request.url.endsWith('/carriles'));
+    expect(carriles.request.params.get('tipo')).toBe('salida');
+    carriles.flush([]);
+
+    service.registerExit({ placa: 'ABC123', confianza: 0.95, sede_id: 1, carril_id: 2 }).subscribe();
+    const salida = http.expectOne(request => request.url.endsWith('/accesos/salida'));
+    expect(salida.request.method).toBe('POST');
+    expect(salida.request.body).toEqual({ placa: 'ABC123', confianza: 0.95, sede_id: 1, carril_id: 2 });
+    salida.flush({});
   });
 });
 

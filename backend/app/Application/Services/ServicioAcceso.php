@@ -9,11 +9,11 @@ use App\Domain\Acceso\Ingreso\ContextoIngreso;
 use App\Domain\Acceso\LecturaPlaca;
 use App\Domain\Acceso\MotivoAcceso;
 use App\Domain\Acceso\PoliticaConfianza;
+use App\Domain\Acceso\PoliticaSalida;
 use App\Domain\Acceso\ResultadoAcceso;
 use App\Domain\Acceso\TipoEvento;
 use App\Domain\Cobro\Cobro;
 use App\Domain\Cobro\CobroNoCalculable;
-use App\Domain\Cobro\EstadoCobro;
 use App\Domain\Cobro\GeneradorCobro;
 use App\Domain\Contracts\CobroRepository;
 use App\Domain\Contracts\EventoAccesoRepository;
@@ -35,6 +35,7 @@ final class ServicioAcceso
         private readonly ClasificadorVehiculo $clasificador,
         private readonly CadenaValidacionIngreso $validacionesIngreso,
         private readonly PoliticaConfianza $politicaConfianza,
+        private readonly PoliticaSalida $politicaSalida,
         private readonly GeneradorCobro $generadorCobro,
         private readonly EventoAccesoRepository $eventos,
         private readonly CobroRepository $cobros,
@@ -161,10 +162,7 @@ final class ServicioAcceso
     }
 
     /**
-     * F-05 / RN-06: la barrera abre solo si el cobro esta pagado o no queda
-     * nada por pagar. Se revisa el ultimo cobro de la placa en la sede, no solo
-     * el del dia, para que un vehiculo que entro de noche no salga sin pagar
-     * despues de las 06:00.
+     * F-05 / RN-06: decide la barrera con el ultimo cobro de la placa en la sede.
      *
      * @return array{MotivoAcceso, ?Cobro}
      */
@@ -172,21 +170,7 @@ final class ServicioAcceso
     {
         $cobro = $this->cobros->ultimoDeLaPlaca($placa, $sedeId);
 
-        if ($cobro === null) {
-            return [MotivoAcceso::Ok, null];
-        }
-
-        if ($cobro->estado === EstadoCobro::Pendiente && $cobro->requierePago()) {
-            return [MotivoAcceso::CobroPendiente, $cobro];
-        }
-
-        $esDelDia = $cobro->diaOperativo->format('Y-m-d') === $this->diaOperativo->fechaDe($momento)->format('Y-m-d');
-
-        if ($cobro->estado === EstadoCobro::Pagado && $esDelDia) {
-            return [MotivoAcceso::PaseVigente, $cobro];
-        }
-
-        return [MotivoAcceso::Ok, $cobro];
+        return [$this->politicaSalida->decidir($cobro, $momento), $cobro];
     }
 
     private function cobroDelDia(string $placa, int $sedeId, DateTimeImmutable $momento): ?Cobro

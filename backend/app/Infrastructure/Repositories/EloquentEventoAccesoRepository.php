@@ -66,6 +66,18 @@ final class EloquentEventoAccesoRepository implements EventoAccesoRepository, Co
         return Paginacion::aPagina($resultado, $this->aEvento(...));
     }
 
+    public function ultimoPasoDe(string $placa, int $sedeId): ?EventoAcceso
+    {
+        $modelo = EventoAccesoModelo::with(self::RELACIONES)
+            ->where('placa', $placa)
+            ->whereIn('motivo', MotivoAcceso::conBarreraAbierta())
+            ->whereHas('carril', fn (Builder $carril) => $carril->where('sede_id', $sedeId))
+            ->orderByDesc('id')
+            ->first();
+
+        return $modelo === null ? null : $this->aEvento($modelo);
+    }
+
     /**
      * @return array<string, mixed>
      */
