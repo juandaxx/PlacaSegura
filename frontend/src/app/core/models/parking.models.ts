@@ -19,5 +19,5 @@ export interface EventoCarril {
 }
 export interface EstadoBarrera { readonly abierta: boolean; readonly motivo?: string; }
 export interface Cobro { readonly id: string; readonly placa: string; readonly estado: ChargeStatus; readonly tarifaAplicada: AppliedRate; readonly valor: number; }
-export interface Cupo { readonly tipo: VehicleType; readonly disponibles: number; readonly total: number; }
+export interface Cupo { readonly tipo: string; readonly ocupados?: number; readonly disponibles: number | null; readonly total: number | null; }
 export interface Usuario { readonly id: string | number; readonly nombre: string; readonly email?: string; readonly rol: UserRole; }

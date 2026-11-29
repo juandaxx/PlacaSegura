@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { InjectionToken, Provider, inject } from '@angular/core';
-import { BehaviorSubject, Observable, catchError, map, of, tap } from 'rxjs';
+import { BehaviorSubject, Observable, catchError, map, of, tap, throwError } from 'rxjs';
 import { Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
 import { environment } from '../../../environments/environment';
 
@@ -53,7 +53,12 @@ export interface LaneService {
   registerEntry(reading: EntryReading): Observable<EntryResult>;
   confirmManual(eventId: number, plate: string, operatorId: number): Observable<EntryResult>;
 }
-export interface ParkingCapacityService { getCapacity(): Observable<Cupo[]>; }
+export interface CapacityUpdate { readonly tipo: string; readonly total: number; }
+export interface ParkingCapacityService {
+  sites(): Observable<LaneSite[]>;
+  getCapacity(siteId: number): Observable<Cupo[]>;
+  updateCapacity(siteId: number, updates: readonly CapacityUpdate[]): Observable<Cupo[]>;
+}
 export interface PaymentService { pendingCharge(plate: string): Observable<Cobro | null>; }
 
 export const AUTH_SERVICE = new InjectionToken<AuthService>('AUTH_SERVICE');
@@ -67,7 +72,13 @@ export class MockAuthService implements AuthService {
   private readonly user = new BehaviorSubject<Usuario | null>(null);
   currentUser(): Observable<Usuario | null> { return this.user.asObservable(); }
   signIn(credentials: AuthCredentials): Observable<Usuario | null> {
-    const user: Usuario = { id: 1, nombre: 'Operador de demostración', email: credentials.email, rol: 'operador' };
+    const isAdmin = credentials.email.trim().toLowerCase().startsWith('admin@');
+    const user: Usuario = {
+      id: 1,
+      nombre: isAdmin ? 'Administrador de demostración' : 'Operador de demostración',
+      email: credentials.email,
+      rol: isAdmin ? 'administrador' : 'operador',
+    };
     this.user.next(user);
     return of(user);
   }
@@ -193,10 +204,71 @@ export class HttpLaneService implements LaneService {
   }
 }
 export class MockParkingCapacityService implements ParkingCapacityService {
-  getCapacity(): Observable<Cupo[]> { return of([{ tipo: 'carro', disponibles: 12, total: 40 }, { tipo: 'moto', disponibles: 8, total: 24 }]); }
+  private readonly capacities = new Map<number, Cupo[]>([
+    [1, [
+      { tipo: 'carro', ocupados: 28, disponibles: 12, total: 40 },
+      { tipo: 'moto', ocupados: 16, disponibles: 8, total: 24 },
+      { tipo: 'bicicleta', ocupados: 3, disponibles: null, total: null },
+    ]],
+    [2, [
+      { tipo: 'carro', ocupados: 40, disponibles: 25, total: 65 },
+      { tipo: 'moto', ocupados: 18, disponibles: 12, total: 30 },
+      { tipo: 'bicicleta', ocupados: 2, disponibles: 8, total: 10 },
+    ]],
+    [3, [
+      { tipo: 'carro', ocupados: 37, disponibles: 0, total: 35 },
+      { tipo: 'moto', ocupados: 17, disponibles: 3, total: 20 },
+      { tipo: 'bicicleta', ocupados: 0, disponibles: null, total: null },
+    ]],
+  ]);
+
+  sites(): Observable<LaneSite[]> {
+    return of([
+      { id: 1, nombre: 'Sede principal' },
+      { id: 2, nombre: 'Sede norte' },
+      { id: 3, nombre: 'Sede centro' },
+    ]);
+  }
+
+  getCapacity(siteId: number): Observable<Cupo[]> {
+    return of((this.capacities.get(siteId) ?? []).map(cupo => ({ ...cupo })));
+  }
+
+  updateCapacity(siteId: number, updates: readonly CapacityUpdate[]): Observable<Cupo[]> {
+    const current = this.capacities.get(siteId);
+    if (!current) return throwError(() => new Error('La sede seleccionada no existe.'));
+    const next = current.map(cupo => {
+      const update = updates.find(item => item.tipo === cupo.tipo);
+      if (!update) return { ...cupo };
+      return {
+        ...cupo,
+        total: update.total,
+        disponibles: Math.max(0, update.total - (cupo.ocupados ?? 0)),
+      };
+    });
+    this.capacities.set(siteId, next);
+    return of(next.map(cupo => ({ ...cupo })));
+  }
 }
 export class HttpParkingCapacityService implements ParkingCapacityService {
-  getCapacity(): Observable<Cupo[]> { return of([]); }
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = environment.apiUrl;
+
+  sites(): Observable<LaneSite[]> {
+    return this.http.get<{ sedes: LaneSite[] }>(`${this.apiUrl}/dashboard/sedes`).pipe(map(response => response.sedes));
+  }
+
+  getCapacity(siteId: number): Observable<Cupo[]> {
+    return this.http.get<{ cupos: Array<{ tipo_vehiculo: string; total: number | null; ocupados: number; disponibles: number | null }> }>(`${this.apiUrl}/sedes/${siteId}/cupos`)
+      .pipe(map(response => response.cupos.map(cupo => ({ tipo: cupo.tipo_vehiculo, total: cupo.total, ocupados: cupo.ocupados, disponibles: cupo.disponibles }))));
+  }
+
+  updateCapacity(siteId: number, updates: readonly CapacityUpdate[]): Observable<Cupo[]> {
+    return this.http.put<{ cupos: Array<{ tipo_vehiculo: string; total: number | null; ocupados: number; disponibles: number | null }> }>(
+      `${this.apiUrl}/sedes/${siteId}/cupos`,
+      { cupos: updates.map(update => ({ tipo_vehiculo: update.tipo, total: update.total })) },
+    ).pipe(map(response => response.cupos.map(cupo => ({ tipo: cupo.tipo_vehiculo, total: cupo.total, ocupados: cupo.ocupados, disponibles: cupo.disponibles }))));
+  }
 }
 export class MockPaymentService implements PaymentService {
   pendingCharge(plate: string): Observable<Cobro> { return of({ id: 'demo-charge-1', placa: plate, estado: 'pendiente', tarifaAplicada: 'diurna', valor: 5000 }); }
