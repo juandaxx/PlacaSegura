@@ -59,7 +59,7 @@ export class SidebarComponent {
     { label: 'Portal de pagos', icon: '$', available: true, route: '/pagos' },
   ];
   protected readonly adminItems: NavigationItem[] = [
-    { label: 'Tarifas', icon: '◷', available: false },
+    { label: 'Tarifas', icon: '◷', available: true, route: '/tarifas' },
     { label: 'Eventos y cobros', icon: '▤', available: false },
     { label: 'Usuarios', icon: '♙', available: false },
     { label: 'Configuración', icon: '⚙', available: false },

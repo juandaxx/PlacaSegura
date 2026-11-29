@@ -71,6 +71,33 @@ export interface PaymentService {
   pendingCharge(plate: string): Observable<Cobro | null>;
   registerPayment(chargeId: string | number, userId: number, reference: string): Observable<PaymentResult>;
 }
+export type NombreFranja = 'diurna' | 'nocturna';
+export interface TarifaConfigurada {
+  readonly id: number;
+  readonly sede_id: number;
+  readonly tipo_vehiculo: string;
+  readonly franja: NombreFranja;
+  readonly valor: number;
+}
+export interface HorarioFranja {
+  readonly id: number;
+  readonly nombre: NombreFranja;
+  readonly hora_inicio: string;
+  readonly hora_fin: string;
+}
+export interface NuevaTarifa {
+  readonly sede_id: number;
+  readonly tipo_vehiculo: string;
+  readonly franja: NombreFranja;
+  readonly valor: number;
+}
+export interface TarifaService {
+  list(siteId: number): Observable<TarifaConfigurada[]>;
+  create(tarifa: NuevaTarifa): Observable<TarifaConfigurada>;
+  update(id: number, valor: number): Observable<TarifaConfigurada>;
+  schedules(): Observable<HorarioFranja[]>;
+  updateSchedule(id: number, start: string, end: string): Observable<HorarioFranja[]>;
+}
 
 export const AUTH_SERVICE = new InjectionToken<AuthService>('AUTH_SERVICE');
 export const LANE_SERVICE = new InjectionToken<LaneService>('LANE_SERVICE');
@@ -78,6 +105,7 @@ export const ENTRY_LANE_SERVICE = new InjectionToken<LaneService>('ENTRY_LANE_SE
 export const EXIT_SERVICE = new InjectionToken<ExitService>('EXIT_SERVICE');
 export const PARKING_CAPACITY_SERVICE = new InjectionToken<ParkingCapacityService>('PARKING_CAPACITY_SERVICE');
 export const PAYMENT_SERVICE = new InjectionToken<PaymentService>('PAYMENT_SERVICE');
+export const TARIFF_SERVICE = new InjectionToken<TarifaService>('TARIFF_SERVICE');
 
 export class MockAuthService implements AuthService {
   private readonly user = new BehaviorSubject<Usuario | null>(null);
@@ -332,6 +360,96 @@ export class HttpPaymentService implements PaymentService {
   }
 }
 
+export class MockTarifaService implements TarifaService {
+  private readonly rates = new Map<number, TarifaConfigurada[]>([
+    [1, [
+      { id: 1, sede_id: 1, tipo_vehiculo: 'carro', franja: 'diurna', valor: 5000 },
+      { id: 2, sede_id: 1, tipo_vehiculo: 'carro', franja: 'nocturna', valor: 7000 },
+      { id: 3, sede_id: 1, tipo_vehiculo: 'moto', franja: 'diurna', valor: 2500 },
+      { id: 4, sede_id: 1, tipo_vehiculo: 'moto', franja: 'nocturna', valor: 3500 },
+    ]],
+  ]);
+  private scheduleRows: HorarioFranja[] = [
+    { id: 1, nombre: 'diurna', hora_inicio: '06:00', hora_fin: '18:00' },
+    { id: 2, nombre: 'nocturna', hora_inicio: '18:00', hora_fin: '06:00' },
+  ];
+
+  list(siteId: number): Observable<TarifaConfigurada[]> { return of((this.rates.get(siteId) ?? []).map(rate => ({ ...rate }))); }
+
+  create(tarifa: NuevaTarifa): Observable<TarifaConfigurada> {
+    const rows = this.rates.get(tarifa.sede_id) ?? [];
+    if (rows.some(rate => rate.tipo_vehiculo === tarifa.tipo_vehiculo && rate.franja === tarifa.franja)) {
+      return throwError(() => new Error('Ya existe una tarifa para este tipo de vehículo y franja.'));
+    }
+    const day = rows.find(rate => rate.tipo_vehiculo === tarifa.tipo_vehiculo && rate.franja === 'diurna');
+    if (tarifa.franja === 'nocturna' && day && tarifa.valor < day.valor) {
+      return throwError(() => new Error('La tarifa nocturna no puede ser menor que la diurna.'));
+    }
+    const created = { ...tarifa, id: Date.now() };
+    this.rates.set(tarifa.sede_id, [...rows, created]);
+    return of({ ...created });
+  }
+
+  update(id: number, valor: number): Observable<TarifaConfigurada> {
+    const rows = [...this.rates.values()].flat();
+    const selected = rows.find(rate => rate.id === id);
+    if (!selected) return throwError(() => new Error('No se encontró la tarifa.'));
+    const counterpart = rows.find(rate => rate.sede_id === selected.sede_id && rate.tipo_vehiculo === selected.tipo_vehiculo && rate.franja !== selected.franja);
+    if ((selected.franja === 'diurna' && counterpart && counterpart.valor < valor) || (selected.franja === 'nocturna' && counterpart && valor < counterpart.valor)) {
+      return throwError(() => new Error('La tarifa nocturna debe ser igual o superior a la diurna.'));
+    }
+    const updated = { ...selected, valor };
+    this.rates.set(selected.sede_id, this.rates.get(selected.sede_id)!.map(rate => rate.id === id ? updated : rate));
+    return of({ ...updated });
+  }
+
+  schedules(): Observable<HorarioFranja[]> { return of(this.scheduleRows.map(row => ({ ...row }))); }
+
+  updateSchedule(id: number, start: string, end: string): Observable<HorarioFranja[]> {
+    const selected = this.scheduleRows.find(row => row.id === id);
+    if (!selected || start === end) return throwError(() => new Error('El horario debe tener una duración válida.'));
+    const day = selected.nombre === 'diurna'
+      ? { ...selected, hora_inicio: start, hora_fin: end }
+      : { ...this.scheduleRows.find(row => row.nombre === 'diurna')!, hora_inicio: end, hora_fin: start };
+    if (day.hora_inicio >= day.hora_fin) return throwError(() => new Error('La franja diurna no puede cruzar la medianoche.'));
+    const updated = this.scheduleRows.map(row => row.id === id
+      ? { ...row, hora_inicio: start, hora_fin: end }
+      : { ...row, hora_inicio: end, hora_fin: start });
+    this.scheduleRows = updated;
+    return of(updated.map(row => ({ ...row })));
+  }
+}
+
+export class HttpTarifaService implements TarifaService {
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = environment.apiUrl;
+
+  list(siteId: number): Observable<TarifaConfigurada[]> {
+    const params = new HttpParams().set('page', 1).set('per_page', 100);
+    return this.http.get<{ data: TarifaConfigurada[] }>(`${this.apiUrl}/tarifas`, { params })
+      .pipe(map(response => response.data.filter(rate => rate.sede_id === siteId)));
+  }
+
+  create(tarifa: NuevaTarifa): Observable<TarifaConfigurada> {
+    return this.http.post<TarifaConfigurada | { data: TarifaConfigurada }>(`${this.apiUrl}/tarifas`, tarifa)
+      .pipe(map(response => 'data' in response ? response.data : response));
+  }
+
+  update(id: number, valor: number): Observable<TarifaConfigurada> {
+    return this.http.put<TarifaConfigurada | { data: TarifaConfigurada }>(`${this.apiUrl}/tarifas/${id}`, { valor })
+      .pipe(map(response => 'data' in response ? response.data : response));
+  }
+
+  schedules(): Observable<HorarioFranja[]> {
+    return this.http.get<{ data: HorarioFranja[] }>(`${this.apiUrl}/franjas`).pipe(map(response => response.data));
+  }
+
+  updateSchedule(id: number, start: string, end: string): Observable<HorarioFranja[]> {
+    return this.http.put<{ data: HorarioFranja[] }>(`${this.apiUrl}/franjas/${id}`, { hora_inicio: start, hora_fin: end })
+      .pipe(map(response => response.data));
+  }
+}
+
 export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: MockAuthService },
   { provide: LANE_SERVICE, useClass: MockLaneService },
@@ -339,6 +457,7 @@ export const MOCK_BACKEND_PROVIDERS: Provider[] = [
   { provide: EXIT_SERVICE, useClass: MockExitService },
   { provide: PARKING_CAPACITY_SERVICE, useClass: MockParkingCapacityService },
   { provide: PAYMENT_SERVICE, useClass: MockPaymentService },
+  { provide: TARIFF_SERVICE, useClass: MockTarifaService },
 ];
 export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: AUTH_SERVICE, useClass: HttpAuthService },
@@ -346,4 +465,5 @@ export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: ENTRY_LANE_SERVICE, useClass: HttpLaneService },
   { provide: PARKING_CAPACITY_SERVICE, useClass: HttpParkingCapacityService },
   { provide: PAYMENT_SERVICE, useClass: HttpPaymentService },
+  { provide: TARIFF_SERVICE, useClass: HttpTarifaService },
 ];
