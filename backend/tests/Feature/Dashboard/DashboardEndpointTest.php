@@ -120,10 +120,10 @@ class DashboardEndpointTest extends TestCase
 
     public function test_lecturas_manuales_y_baja_confianza_usan_sus_filtros(): void
     {
-        DB::table('configuracion')->insert(['clave' => 'umbral_confianza', 'valor' => '80']);
+        DB::table('configuracion')->insert(['clave' => 'umbral_confianza', 'valor' => '0.80']);
         $this->evento('MAN123', 'ingreso', '2026-11-20 08:00:00', $this->carrilEntradaId, null, true);
-        $this->evento('LOW123', 'ingreso', '2026-11-20 09:00:00', $this->carrilEntradaId, 79.9);
-        $this->evento('OK1234', 'ingreso', '2026-11-20 10:00:00', $this->carrilEntradaId, 80);
+        $this->evento('LOW123', 'ingreso', '2026-11-20 09:00:00', $this->carrilEntradaId, 0.79);
+        $this->evento('OK1234', 'ingreso', '2026-11-20 10:00:00', $this->carrilEntradaId, 0.80);
 
         $this->actingAs($this->operador)
             ->getJson($this->urlResumen('2026-11-20', '2026-11-20'))
@@ -169,7 +169,7 @@ class DashboardEndpointTest extends TestCase
         string $tipo,
         string $fecha,
         ?int $carrilId = null,
-        ?float $confianza = 95,
+        ?float $confianza = 0.95,
         bool $lecturaManual = false,
     ): int {
         return DB::table('eventos_acceso')->insertGetId([

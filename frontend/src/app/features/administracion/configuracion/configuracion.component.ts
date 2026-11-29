@@ -1,6 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { take } from 'rxjs';
-import { SYSTEM_CONFIGURATION_SERVICE, SystemConfiguration } from '../../../core/api/parking.services';
+import { mensajeDeError } from '../../../core/api/api-errors';
+import { CambiosConfiguracion, SYSTEM_CONFIGURATION_SERVICE, SystemConfiguration } from '../../../core/api/parking.services';
 import { UiAccent, UiFontSize, UiPreferencesService, UiTheme } from '../../../core/preferences/ui-preferences.service';
 import { StatusBannerComponent } from '../../../shared/components/status-banner.component';
 
@@ -21,9 +22,8 @@ const DEFAULT_CONFIGURATION: SystemConfiguration = {
         <p class="mt-2 text-sm text-muted">Ajustes operativos que influyen en la lectura de placas, los cobros y las alertas.</p>
       </header>
 
-      <app-status-banner kind="neutral" title="Modo de demostración" description="El backend aún no ofrece una ruta para guardar estos ajustes. Los cambios quedan en memoria y se pierden al recargar la página." icon="i" />
       @if (error()) { <app-status-banner kind="danger" title="No se pudo guardar la configuración" [description]="error()!" icon="!" /> }
-      @if (mensaje()) { <app-status-banner kind="success" title="Configuración de demostración actualizada" [description]="mensaje()!" icon="✓" /> }
+      @if (mensaje()) { <app-status-banner kind="success" title="Configuración actualizada" [description]="mensaje()!" icon="✓" /> }
 
       @if (cargando()) {
         <div class="rounded-card border border-line bg-surface p-6 text-muted" role="status">Cargando configuración…</div>
@@ -51,8 +51,8 @@ const DEFAULT_CONFIGURATION: SystemConfiguration = {
           <article class="rounded-card border border-line bg-surface p-5 shadow-card sm:p-6">
             <div class="flex flex-col gap-4 sm:flex-row sm:items-center">
               <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-amber-50 text-lg text-amber-700" aria-hidden="true">◷</span>
-              <div class="flex-1"><h2 class="font-heading text-base font-semibold text-ink">Inicio del día operativo</h2><p class="mt-1 text-sm leading-6 text-muted">Hora desde la que se cuenta el día operativo para los cobros del parqueadero.</p></div>
-              <label for="inicio-dia" class="text-xs font-semibold text-muted">Hora de inicio<input id="inicio-dia" type="time" class="mt-1 block rounded-lg border border-line bg-white px-3 py-2 text-base font-normal text-ink" [value]="borrador().hora_inicio_dia_operativo" (input)="cambiarHora($event)" /></label>
+              <div class="flex-1"><h2 class="font-heading text-base font-semibold text-ink">Inicio del día operativo</h2><p class="mt-1 text-sm leading-6 text-muted">Hora desde la que se cuenta el día operativo para los cobros. Es fija: cambiarla movería el día al que pertenecen los cobros ya generados, por eso solo se ajusta en la configuración del servidor.</p></div>
+              <div class="text-xs font-semibold text-muted">Hora de inicio<p class="mt-1 rounded-lg border border-line bg-canvas px-3 py-2 text-base font-normal text-ink">{{ borrador().hora_inicio_dia_operativo }}</p></div>
             </div>
           </article>
 
@@ -104,8 +104,8 @@ const DEFAULT_CONFIGURATION: SystemConfiguration = {
         </section>
 
         <div class="flex flex-wrap justify-end gap-3">
-          <button type="button" class="rounded-lg border border-line px-4 py-2.5 text-sm font-semibold text-ink hover:bg-canvas disabled:opacity-50" [disabled]="guardando()" (click)="restaurarValores()">Restaurar valores demo</button>
-          <button type="button" class="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary-strong disabled:cursor-not-allowed disabled:opacity-50" [disabled]="guardando() || !hayCambios() || !configuracionValida()" (click)="guardar()">{{ guardando() ? 'Guardando…' : 'Guardar cambios demo' }}</button>
+          <button type="button" class="rounded-lg border border-line px-4 py-2.5 text-sm font-semibold text-ink hover:bg-canvas disabled:opacity-50" [disabled]="guardando() || !hayCambios()" (click)="descartarCambios()">Descartar cambios</button>
+          <button type="button" class="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary-strong disabled:cursor-not-allowed disabled:opacity-50" [disabled]="guardando() || !hayCambios() || !configuracionValida()" (click)="guardar()">{{ guardando() ? 'Guardando…' : 'Guardar cambios' }}</button>
         </div>
       }
     </div>
@@ -134,7 +134,7 @@ export class ConfiguracionComponent implements OnInit {
   ngOnInit(): void {
     this.configurationService.get().pipe(take(1)).subscribe({
       next: configuration => { this.borrador.set(configuration); this.inicial.set(configuration); this.cargando.set(false); },
-      error: () => { this.error.set('No se pudieron cargar los valores de demostración.'); this.cargando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo cargar la configuración.')); this.cargando.set(false); },
     });
   }
 
@@ -143,40 +143,42 @@ export class ConfiguracionComponent implements OnInit {
   protected cambiarTamanio(fontSize: UiFontSize): void { this.uiPreferences.update({ fontSize }); }
   protected cambiarColor(accent: UiAccent): void { this.uiPreferences.update({ accent }); }
   protected cambiarConfianza(event: Event): void { this.actualizar({ umbral_confianza: Number((event.target as HTMLInputElement).value) / 100 }); }
-  protected cambiarHora(event: Event): void { this.actualizar({ hora_inicio_dia_operativo: (event.target as HTMLInputElement).value }); }
   protected cambiarAlerta(event: Event): void { this.actualizar({ umbral_alerta_capacidad: Number((event.target as HTMLInputElement).value) }); }
 
-  private actualizar(change: Partial<SystemConfiguration>): void {
+  private actualizar(change: Partial<CambiosConfiguracion>): void {
     this.borrador.update(configuration => ({ ...configuration, ...change }));
     this.mensaje.set('');
   }
 
   protected hayCambios(): boolean { return JSON.stringify(this.borrador()) !== JSON.stringify(this.inicial()); }
+  /** Mismos rangos que valida el backend en PUT /api/configuracion. */
   protected configuracionValida(): boolean {
     const value = this.borrador();
     return value.umbral_confianza >= 0.5 && value.umbral_confianza <= 1
-      && /^\d{2}:\d{2}$/.test(value.hora_inicio_dia_operativo)
+      && Number.isInteger(value.umbral_alerta_capacidad)
       && value.umbral_alerta_capacidad >= 50 && value.umbral_alerta_capacidad <= 100;
   }
 
   protected guardar(): void {
     if (!this.hayCambios() || !this.configuracionValida()) return;
+    const { umbral_confianza, umbral_alerta_capacidad } = this.borrador();
     this.guardando.set(true);
     this.error.set('');
-    this.configurationService.update(this.borrador()).pipe(take(1)).subscribe({
+    this.mensaje.set('');
+    this.configurationService.update({ umbral_confianza, umbral_alerta_capacidad }).pipe(take(1)).subscribe({
       next: configuration => {
         this.borrador.set(configuration);
         this.inicial.set(configuration);
-        this.mensaje.set('Los valores de demostración se actualizaron en memoria. No afectan las lecturas ni los cobros reales del backend.');
+        this.mensaje.set('Los cambios se guardaron. El nuevo umbral de confianza se aplica desde la siguiente lectura del carril.');
         this.guardando.set(false);
       },
-      error: () => { this.error.set('No se pudieron actualizar los valores de demostración.'); this.guardando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo guardar la configuración.')); this.guardando.set(false); },
     });
   }
 
-  protected restaurarValores(): void {
-    this.borrador.set({ ...DEFAULT_CONFIGURATION });
-    this.mensaje.set('Los valores de demostración volvieron a sus valores iniciales. Pulsa Guardar para aplicar el cambio en esta sesión.');
+  protected descartarCambios(): void {
+    this.borrador.set({ ...this.inicial() });
+    this.mensaje.set('');
     this.error.set('');
   }
 }

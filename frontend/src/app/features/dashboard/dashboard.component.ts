@@ -102,7 +102,7 @@ type ResultadoBloque<T> = { readonly datos: T | null; readonly error: string | n
         @else {
           <div class="overflow-x-auto"><table class="min-w-full divide-y divide-line text-left text-sm"><thead class="bg-canvas text-[11px] uppercase tracking-wide text-muted"><tr><th class="px-5 py-3 font-semibold">Placa</th><th class="px-5 py-3 font-semibold">Vehículo</th><th class="px-5 py-3 font-semibold">Movimiento</th><th class="px-5 py-3 font-semibold">Carril</th><th class="px-5 py-3 font-semibold">Hora</th><th class="px-5 py-3 font-semibold">Lectura</th></tr></thead><tbody class="divide-y divide-line">
             @for (evento of actividad(); track evento.fecha_hora + evento.placa) {
-              <tr [class.bg-amber-50]="esBajaConfianza(evento)"><td class="whitespace-nowrap px-5 py-3 font-mono font-semibold text-ink">{{ evento.placa }}</td><td class="px-5 py-3 text-ink">{{ evento.tipo_vehiculo }}</td><td class="px-5 py-3"><span class="rounded-full px-2.5 py-1 text-xs font-bold" [class.bg-emerald-50]="evento.tipo === 'ingreso'" [class.text-emerald-800]="evento.tipo === 'ingreso'" [class.bg-blue-50]="evento.tipo === 'salida'" [class.text-blue-800]="evento.tipo === 'salida'">{{ evento.tipo }}</span></td><td class="px-5 py-3 text-ink">{{ evento.carril }}</td><td class="whitespace-nowrap px-5 py-3 text-muted">{{ evento.fecha_hora | date:'short' }}</td><td class="px-5 py-3"><span class="text-xs font-medium" [class.text-amber-800]="esBajaConfianza(evento)" [class.text-muted]="!esBajaConfianza(evento)">{{ evento.lectura_manual ? 'Manual' : (evento.confianza === null ? 'Automática' : evento.confianza + '% confianza') }}</span>@if (esBajaConfianza(evento)) { <span class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">BAJA</span> }</td></tr>
+              <tr [class.bg-amber-50]="esBajaConfianza(evento)"><td class="whitespace-nowrap px-5 py-3 font-mono font-semibold text-ink">{{ evento.placa }}</td><td class="px-5 py-3 text-ink">{{ evento.tipo_vehiculo }}</td><td class="px-5 py-3"><span class="rounded-full px-2.5 py-1 text-xs font-bold" [class.bg-emerald-50]="evento.tipo === 'ingreso'" [class.text-emerald-800]="evento.tipo === 'ingreso'" [class.bg-blue-50]="evento.tipo === 'salida'" [class.text-blue-800]="evento.tipo === 'salida'">{{ evento.tipo }}</span></td><td class="px-5 py-3 text-ink">{{ evento.carril }}</td><td class="whitespace-nowrap px-5 py-3 text-muted">{{ evento.fecha_hora | date:'short' }}</td><td class="px-5 py-3"><span class="text-xs font-medium" [class.text-amber-800]="esBajaConfianza(evento)" [class.text-muted]="!esBajaConfianza(evento)">{{ evento.lectura_manual ? 'Manual' : (evento.confianza === null ? 'Automática' : porcentajeConfianza(evento.confianza) + '% confianza') }}</span>@if (esBajaConfianza(evento)) { <span class="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">BAJA</span> }</td></tr>
             }
           </tbody></table></div>
         }
@@ -114,7 +114,7 @@ type ResultadoBloque<T> = { readonly datos: T | null; readonly error: string | n
           @if (cargandoResumen()) { <p class="p-5 text-sm text-muted" role="status">Cargando lecturas…</p> }
           @else if (errorResumen()) { <div class="p-5 text-sm text-danger" role="alert">{{ errorResumen() }} <button class="font-semibold underline" (click)="actualizar()">Reintentar</button></div> }
           @else if (lecturasBajaConfianza().length === 0) { <p class="p-5 text-sm text-muted">No hay lecturas recientes por debajo del umbral.</p> }
-          @else { <ul class="divide-y divide-line">@for (lectura of lecturasBajaConfianza(); track lectura.fecha_hora + lectura.placa) { <li class="flex items-center justify-between gap-3 px-5 py-3"><div><p class="font-mono text-sm font-semibold text-ink">{{ lectura.placa }}</p><p class="mt-0.5 text-xs text-muted">{{ lectura.fecha_hora | date:'short' }}</p></div><span class="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">{{ lectura.confianza }}% confianza</span></li> }</ul> }
+          @else { <ul class="divide-y divide-line">@for (lectura of lecturasBajaConfianza(); track lectura.fecha_hora + lectura.placa) { <li class="flex items-center justify-between gap-3 px-5 py-3"><div><p class="font-mono text-sm font-semibold text-ink">{{ lectura.placa }}</p><p class="mt-0.5 text-xs text-muted">{{ lectura.fecha_hora | date:'short' }}</p></div><span class="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-900">{{ porcentajeConfianza(lectura.confianza) }}% confianza</span></li> }</ul> }
         </section>
 
         @if (esAdministrador()) {
@@ -235,6 +235,9 @@ export class DashboardComponent {
   }
 
   protected reintentarCatalogo(): void { this.cargarCatalogo(); }
+
+  /** La API entrega la confianza de 0 a 1, igual que la guarda el carril. */
+  protected porcentajeConfianza(valor: number): number { return Math.round(valor * 100); }
 
   protected esBajaConfianza(evento: EventoDashboard): boolean {
     return this.lecturasBajaConfianza().some(lectura => lectura.placa === evento.placa && lectura.fecha_hora === evento.fecha_hora);

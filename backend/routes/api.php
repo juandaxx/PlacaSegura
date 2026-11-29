@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AccesoController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\CobroController;
+use App\Http\Controllers\Api\ConfiguracionController;
 use App\Http\Controllers\Api\CupoController;
 use App\Http\Controllers\Api\EventoController;
 use App\Http\Controllers\Api\FranjaController;
@@ -47,6 +48,10 @@ Route::post('/tarifas', [TarifaController::class, 'store'])->middleware('role:ad
 Route::put('/tarifas/{tarifa}', [TarifaController::class, 'update'])->whereNumber('tarifa')->middleware('role:administrador');
 Route::get('/franjas', [FranjaController::class, 'index']);
 Route::put('/franjas/{franja}', [FranjaController::class, 'update'])->whereNumber('franja')->middleware('role:administrador');
+
+// Configuracion de operacion (lectura: ambos roles; escritura: administrador)
+Route::get('/configuracion', [ConfiguracionController::class, 'show']);
+Route::put('/configuracion', [ConfiguracionController::class, 'update'])->middleware('role:administrador');
 
 // F-10 Administracion de usuarios (administrador)
 Route::middleware('role:administrador')->group(function (): void {

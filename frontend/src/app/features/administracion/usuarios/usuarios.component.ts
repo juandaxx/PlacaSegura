@@ -1,6 +1,8 @@
 import { TitleCasePipe } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { take } from 'rxjs';
+import { mensajeDeError } from '../../../core/api/api-errors';
 import { AUTH_SERVICE, CambiosUsuario, NuevoUsuario, USERS_SERVICE, UsuarioGestion } from '../../../core/api/parking.services';
 import { StatusBannerComponent } from '../../../shared/components/status-banner.component';
 
@@ -35,14 +37,17 @@ type StatusFilter = 'todos' | 'activos' | 'inactivos';
               <input type="email" class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2" [value]="formulario().email" (input)="cambiarCampo('email', $event)" maxlength="150" autocomplete="email" required />
             </label>
             <label class="text-sm font-medium text-ink">Rol
-              <select class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2" [value]="formulario().rol" (change)="cambiarRol($event)"><option value="operador">Operador</option><option value="administrador">Administrador</option></select>
+              <select class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 disabled:bg-canvas disabled:text-muted" [value]="formulario().rol" (change)="cambiarRol($event)" [disabled]="esCuentaPropia()"><option value="operador">Operador</option><option value="administrador">Administrador</option></select>
             </label>
             <label class="text-sm font-medium text-ink">{{ editandoId() === null ? 'Contraseña' : 'Nueva contraseña (opcional)' }}
               <input type="password" class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2" [value]="formulario().password" (input)="cambiarCampo('password', $event)" [required]="editandoId() === null" minlength="8" maxlength="72" autocomplete="new-password" />
               <span class="mt-1 block text-xs font-normal text-muted">{{ editandoId() === null ? 'Debe tener entre 8 y 72 caracteres.' : 'Déjala vacía para conservar la actual.' }}</span>
             </label>
             @if (editandoId() !== null) {
-              <label class="flex items-center gap-3 text-sm font-medium text-ink sm:col-span-2"><input type="checkbox" class="size-4 accent-primary" [checked]="formulario().activo" (change)="cambiarActivo($event)" />Cuenta activa</label>
+              <label class="flex items-center gap-3 text-sm font-medium text-ink sm:col-span-2"><input type="checkbox" class="size-4 accent-primary" [checked]="formulario().activo" (change)="cambiarActivo($event)" [disabled]="esCuentaPropia()" />Cuenta activa</label>
+            }
+            @if (esCuentaPropia()) {
+              <p class="text-xs text-muted sm:col-span-2">Es tu cuenta: no puedes cambiar tu rol ni desactivarla. Si cambias tu contraseña, se cerrará tu sesión y deberás ingresar de nuevo.</p>
             }
             <div class="flex flex-wrap gap-3 sm:col-span-2"><button type="submit" class="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50" [disabled]="guardando()">{{ guardando() ? 'Guardando…' : (editandoId() === null ? 'Crear usuario' : 'Guardar cambios') }}</button><button type="button" class="rounded-lg border border-line px-5 py-2.5 text-sm font-semibold text-ink hover:bg-canvas" (click)="cerrarFormulario()">Cancelar</button></div>
           </form>
@@ -104,6 +109,7 @@ type StatusFilter = 'todos' | 'activos' | 'inactivos';
 })
 export class UsuariosComponent implements OnInit {
   private readonly auth = inject(AUTH_SERVICE);
+  private readonly router = inject(Router);
   private readonly usersService = inject(USERS_SERVICE);
   protected readonly usuarios = signal<UsuarioGestion[]>([]);
   protected readonly cargando = signal(true);
@@ -127,6 +133,8 @@ export class UsuariosComponent implements OnInit {
       && (this.filtroEstado() === 'todos' || (this.filtroEstado() === 'activos' ? user.activo : !user.activo)),
     );
   });
+  /** El backend no deja que un administrador se quite el rol o se desactive a sí mismo. */
+  protected readonly esCuentaPropia = computed(() => this.editandoId() !== null && this.editandoId() === this.usuarioActualId());
   protected readonly totalActivos = computed(() => this.usuarios().filter(user => user.activo).length);
   protected readonly totalAdministradores = computed(() => this.usuarios().filter(user => user.rol === 'administrador').length);
 
@@ -139,7 +147,7 @@ export class UsuariosComponent implements OnInit {
     this.cargando.set(true);
     this.usersService.list().pipe(take(1)).subscribe({
       next: users => { this.usuarios.set(users); this.cargando.set(false); },
-      error: () => { this.error.set('No se pudo cargar la lista de usuarios.'); this.cargando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo cargar la lista de usuarios.')); this.cargando.set(false); },
     });
   }
 
@@ -176,20 +184,27 @@ export class UsuariosComponent implements OnInit {
     this.guardando.set(true);
     this.error.set('');
     this.mensaje.set('');
+    const cuentaPropia = this.esCuentaPropia();
     const operation = this.editandoId() === null
       ? this.usersService.create({ nombre: form.nombre.trim(), email: form.email.trim(), password: form.password, rol: form.rol })
       : this.usersService.update(this.editandoId()!, {
-        nombre: form.nombre.trim(), email: form.email.trim(), rol: form.rol, activo: form.activo,
+        nombre: form.nombre.trim(), email: form.email.trim(),
+        ...(cuentaPropia ? {} : { rol: form.rol, activo: form.activo }),
         ...(form.password ? { password: form.password } : {}),
       });
     operation.pipe(take(1)).subscribe({
       next: user => {
+        // Al cambiar la contraseña el backend cierra todas las sesiones de esa cuenta, incluida la actual.
+        if (cuentaPropia && form.password) {
+          this.auth.signOut().pipe(take(1)).subscribe(() => this.router.navigate(['/login']));
+          return;
+        }
         this.usuarios.update(users => this.editandoId() === null ? [user, ...users] : users.map(item => item.id === user.id ? user : item));
         this.mensaje.set(this.editandoId() === null ? 'El usuario se creó correctamente.' : 'Los datos del usuario se actualizaron.');
         this.guardando.set(false);
         this.cerrarFormulario();
       },
-      error: () => { this.error.set('No se pudo guardar. Revisa que el correo no esté registrado y que la contraseña tenga al menos 8 caracteres.'); this.guardando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo guardar el usuario.')); this.guardando.set(false); },
     });
   }
 
@@ -205,7 +220,7 @@ export class UsuariosComponent implements OnInit {
         this.confirmandoEstadoId.set(null);
         this.actualizandoEstadoId.set(null);
       },
-      error: () => { this.error.set('No se pudo cambiar el estado de la cuenta.'); this.confirmandoEstadoId.set(null); this.actualizandoEstadoId.set(null); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo cambiar el estado de la cuenta.')); this.confirmandoEstadoId.set(null); this.actualizandoEstadoId.set(null); },
     });
   }
 }
