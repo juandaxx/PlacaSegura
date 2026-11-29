@@ -34,5 +34,14 @@ export const routes: Routes = [
       { path: '', loadComponent: () => import('./features/operador/carril/salida.component').then(module => module.SalidaComponent) },
     ],
   },
+  {
+    path: 'cupos',
+    component: DashboardLayoutComponent,
+    canActivate: [authGuard, roleGuard],
+    data: { roles: ['operador', 'administrador'] },
+    children: [
+      { path: '', loadComponent: () => import('./features/administracion/cupos/cupos.component').then(module => module.CuposComponent) },
+    ],
+  },
   { path: '**', redirectTo: 'login' },
 ];
