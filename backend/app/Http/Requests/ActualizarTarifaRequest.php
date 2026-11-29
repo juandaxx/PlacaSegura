@@ -20,4 +20,12 @@ class ActualizarTarifaRequest extends FormRequest
             'valor' => CrearTarifaRequest::REGLAS_VALOR,
         ];
     }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return CrearTarifaRequest::MENSAJES_VALOR;
+    }
 }

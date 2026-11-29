@@ -1,6 +1,6 @@
 import { DecimalPipe, TitleCasePipe } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
-import { take } from 'rxjs';
+import { forkJoin, take } from 'rxjs';
 import { mensajeDeError } from '../../../core/api/api-errors';
 import { AUTH_SERVICE, HorarioFranja, LANE_SERVICE, NombreFranja, TARIFF_SERVICE, TarifaConfigurada, cumpleReglaTarifaNocturna } from '../../../core/api/parking.services';
 import { StatusBannerComponent } from '../../../shared/components/status-banner.component';
@@ -117,6 +117,7 @@ export class TarifasComponent implements OnInit {
     { id: 'diurna', label: 'Diurna' }, { id: 'nocturna', label: 'Nocturna' },
   ];
   protected readonly sedes = signal<Array<{ id: number; nombre: string }>>([]);
+  private readonly tipos = signal<string[]>([]);
   protected readonly sedeId = signal(0);
   protected readonly tarifas = signal<TarifaConfigurada[]>([]);
   protected readonly franjas = signal<HorarioFranja[]>([]);
@@ -133,9 +134,10 @@ export class TarifasComponent implements OnInit {
 
   ngOnInit(): void {
     this.auth.currentUser().pipe(take(1)).subscribe(user => this.puedeEditar.set(user?.rol === 'administrador'));
-    this.lanes.sites().pipe(take(1)).subscribe({
-      next: sedes => {
+    forkJoin({ sedes: this.lanes.sites(), tipos: this.tariffService.vehicleTypes() }).pipe(take(1)).subscribe({
+      next: ({ sedes, tipos }) => {
         this.sedes.set(sedes);
+        this.tipos.set(tipos);
         if (sedes.length) {
           this.sedeId.set(sedes[0].id);
           this.cargarConfiguracion(sedes[0].id);
@@ -144,7 +146,7 @@ export class TarifasComponent implements OnInit {
           this.cargando.set(false);
         }
       },
-      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar las sedes.')); this.cargando.set(false); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudieron cargar las sedes ni los tipos de vehículo.')); this.cargando.set(false); },
     });
   }
 
@@ -175,7 +177,11 @@ export class TarifasComponent implements OnInit {
     });
   }
 
-  protected tiposVehiculo(): string[] { return [...new Set([...this.tarifas().map(rate => rate.tipo_vehiculo), 'carro', 'moto'])]; }
+  /**
+   * Tipos del catálogo del backend, con su nombre exacto: es el que se envía al crear una tarifa
+   * (en la base puede ser "Carro" y no "carro").
+   */
+  protected tiposVehiculo(): string[] { return [...new Set([...this.tipos(), ...this.tarifas().map(rate => rate.tipo_vehiculo)])]; }
   protected tarifaPara(tipo: string, franja: NombreFranja): TarifaConfigurada | undefined {
     return this.tarifas().find(rate => rate.tipo_vehiculo === tipo && rate.franja === franja);
   }
