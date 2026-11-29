@@ -1,7 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { InjectionToken, Provider, inject } from '@angular/core';
 import { BehaviorSubject, Observable, catchError, map, of, tap, throwError } from 'rxjs';
-import { Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
+import { AppliedRate, Cobro, Cupo, EstadoBarrera, EventoCarril, Usuario } from '../models/parking.models';
 import { environment } from '../../../environments/environment';
 
 export interface LaneSite { readonly id: number; readonly nombre: string; }
@@ -59,7 +59,18 @@ export interface ParkingCapacityService {
   getCapacity(siteId: number): Observable<Cupo[]>;
   updateCapacity(siteId: number, updates: readonly CapacityUpdate[]): Observable<Cupo[]>;
 }
-export interface PaymentService { pendingCharge(plate: string): Observable<Cobro | null>; }
+export interface PaymentResult {
+  readonly pago_id: string | number;
+  readonly cobro_id: string | number;
+  readonly estado_cobro: 'pagado';
+  readonly pase_vigente_hasta: string;
+  readonly medio: 'efectivo';
+  readonly referencia: string;
+}
+export interface PaymentService {
+  pendingCharge(plate: string): Observable<Cobro | null>;
+  registerPayment(chargeId: string | number, userId: number, reference: string): Observable<PaymentResult>;
+}
 
 export const AUTH_SERVICE = new InjectionToken<AuthService>('AUTH_SERVICE');
 export const LANE_SERVICE = new InjectionToken<LaneService>('LANE_SERVICE');
@@ -271,10 +282,54 @@ export class HttpParkingCapacityService implements ParkingCapacityService {
   }
 }
 export class MockPaymentService implements PaymentService {
-  pendingCharge(plate: string): Observable<Cobro> { return of({ id: 'demo-charge-1', placa: plate, estado: 'pendiente', tarifaAplicada: 'diurna', valor: 5000 }); }
+  private readonly charges = new Map<string, Cobro>([
+    ['ABC123', { id: 1042, placa: 'ABC123', estado: 'pendiente', tarifaAplicada: 'diurna', valor: 5000, diaOperativo: '2026-11-29', tipoVehiculo: 'carro', sede: 'Sede principal' }],
+    ['XYZ987', { id: 1043, placa: 'XYZ987', estado: 'pendiente', tarifaAplicada: 'nocturna', valor: 8000, diaOperativo: '2026-11-29', tipoVehiculo: 'carro', sede: 'Sede norte' }],
+  ]);
+  private readonly paymentsByReference = new Map<string, PaymentResult>();
+
+  pendingCharge(plate: string): Observable<Cobro | null> {
+    const charge = this.charges.get(plate.trim().toUpperCase());
+    return of(charge?.estado === 'pendiente' ? { ...charge } : null);
+  }
+
+  registerPayment(chargeId: string | number, _userId: number, reference: string): Observable<PaymentResult> {
+    const existing = this.paymentsByReference.get(reference);
+    if (existing) return of(existing);
+    const charge = [...this.charges.values()].find(item => String(item.id) === String(chargeId));
+    if (!charge || charge.estado !== 'pendiente') return throwError(() => new Error('El cobro ya no está pendiente o no existe.'));
+    const until = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    const result: PaymentResult = {
+      pago_id: Date.now(), cobro_id: charge.id, estado_cobro: 'pagado', pase_vigente_hasta: until,
+      medio: 'efectivo', referencia: reference,
+    };
+    this.charges.set(charge.placa, { ...charge, estado: 'pagado' });
+    this.paymentsByReference.set(reference, result);
+    return of(result);
+  }
 }
 export class HttpPaymentService implements PaymentService {
-  pendingCharge(_plate: string): Observable<Cobro | null> { return of(null); }
+  private readonly http = inject(HttpClient);
+  private readonly apiUrl = environment.apiUrl;
+
+  pendingCharge(plate: string): Observable<Cobro | null> {
+    const params = new HttpParams().set('placa', plate.trim().toUpperCase()).set('estado', 'pendiente').set('per_page', 1);
+    return this.http.get<{ data: Array<{ id: number; placa: string; estado: Cobro['estado']; valor: number; dia_operativo: string; sede_id: number; tarifa: { franja: AppliedRate; tipo_vehiculo: string } }> }>(`${this.apiUrl}/cobros`, { params })
+      .pipe(map(response => {
+        const charge = response.data[0];
+        return charge ? {
+          id: charge.id, placa: charge.placa, estado: charge.estado, valor: charge.valor,
+          diaOperativo: charge.dia_operativo, tipoVehiculo: charge.tarifa.tipo_vehiculo,
+          tarifaAplicada: charge.tarifa.franja, sede: `Sede #${charge.sede_id}`,
+        } : null;
+      }));
+  }
+
+  registerPayment(chargeId: string | number, userId: number, reference: string): Observable<PaymentResult> {
+    return this.http.post<Omit<PaymentResult, 'medio' | 'referencia'>>(`${this.apiUrl}/cobros/${chargeId}/pagos`, {
+      medio: 'efectivo', referencia: reference, usuario_id: userId,
+    }).pipe(map(response => ({ ...response, medio: 'efectivo' as const, referencia: reference })));
+  }
 }
 
 export const MOCK_BACKEND_PROVIDERS: Provider[] = [

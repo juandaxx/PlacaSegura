@@ -43,5 +43,14 @@ export const routes: Routes = [
       { path: '', loadComponent: () => import('./features/administracion/cupos/cupos.component').then(module => module.CuposComponent) },
     ],
   },
+  {
+    path: 'pagos',
+    component: DashboardLayoutComponent,
+    canActivate: [authGuard, roleGuard],
+    data: { roles: ['operador', 'administrador'] },
+    children: [
+      { path: '', loadComponent: () => import('./features/operador/pagos/portal-pagos.component').then(module => module.PortalPagosComponent) },
+    ],
+  },
   { path: '**', redirectTo: 'login' },
 ];

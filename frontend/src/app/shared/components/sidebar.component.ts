@@ -56,7 +56,7 @@ export class SidebarComponent {
     { label: 'Carril de entrada', icon: '↘', available: true, route: '/entrada' },
     { label: 'Carril de salida', icon: '↗', available: true, route: '/salida' },
     { label: 'Cupos', icon: '▦', available: true, route: '/cupos' },
-    { label: 'Portal de pagos', icon: '$', available: false },
+    { label: 'Portal de pagos', icon: '$', available: true, route: '/pagos' },
   ];
   protected readonly adminItems: NavigationItem[] = [
     { label: 'Tarifas', icon: '◷', available: false },
