@@ -13,6 +13,7 @@ use App\Domain\Contracts\ConsultaTarifas;
 use App\Domain\Contracts\CupoRepository;
 use App\Domain\Contracts\EventoAccesoRepository;
 use App\Domain\Contracts\FranjaRepository;
+use App\Domain\Contracts\GestionCarriles;
 use App\Domain\Contracts\GestionConfiguracion;
 use App\Domain\Contracts\GestionCupos;
 use App\Domain\Contracts\GestionFranjas;
@@ -27,6 +28,7 @@ use App\Infrastructure\Persistencia\DbGestorTransacciones;
 use App\Infrastructure\Reloj\RelojSistema;
 use App\Infrastructure\Repositories\DbConsultasDashboard;
 use App\Infrastructure\Repositories\DbPagoRepository;
+use App\Infrastructure\Repositories\EloquentCarrilRepository;
 use App\Infrastructure\Repositories\EloquentCobroRepository;
 use App\Infrastructure\Repositories\EloquentConfiguracionOperativa;
 use App\Infrastructure\Repositories\EloquentCupoRepository;
@@ -68,6 +70,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(ConsultaConfiguracion::class, EloquentConfiguracionOperativa::class);
         $this->app->bind(GestionConfiguracion::class, EloquentConfiguracionOperativa::class);
         $this->app->bind(GestionUsuarios::class, EloquentUsuarioRepository::class);
+        $this->app->bind(GestionCarriles::class, EloquentCarrilRepository::class);
     }
 
     /**

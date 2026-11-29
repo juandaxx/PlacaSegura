@@ -28,6 +28,7 @@ Route::post('/accesos/salida', [AccesoController::class, 'salida']);
 Route::get('/accesos/estancia', [AccesoController::class, 'estancia']);
 Route::patch('/eventos/{evento}/placa', [EventoController::class, 'validarPlaca'])->whereNumber('evento');
 Route::get('/carriles', [CarrilController::class, 'index']);
+Route::post('/carriles', [CarrilController::class, 'store'])->middleware('role:administrador');
 Route::get('/operadores', [OperadorController::class, 'index']);
 
 // F-07 / F-09 Eventos y cupos (consulta: ambos roles; definir cupos: administrador)
