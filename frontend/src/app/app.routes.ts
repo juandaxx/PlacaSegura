@@ -52,5 +52,14 @@ export const routes: Routes = [
       { path: '', loadComponent: () => import('./features/operador/pagos/portal-pagos.component').then(module => module.PortalPagosComponent) },
     ],
   },
+  {
+    path: 'tarifas',
+    component: DashboardLayoutComponent,
+    canActivate: [authGuard, roleGuard],
+    data: { roles: ['operador', 'administrador'] },
+    children: [
+      { path: '', loadComponent: () => import('./features/administracion/tarifas/tarifas.component').then(module => module.TarifasComponent) },
+    ],
+  },
   { path: '**', redirectTo: 'login' },
 ];
