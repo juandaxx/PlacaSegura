@@ -44,6 +44,8 @@ tags:
     description: Administración de tarifas por tipo de vehículo y franja, y horarios de las franjas (F-08).
   - name: Eventos y cupos
     description: Consulta de ingresos y salidas (F-09) y cupos por sede (F-07).
+  - name: Configuración
+    description: Umbral de confianza del LPR, inicio del día operativo y alerta de capacidad.
   - name: Dashboard
     description: Indicadores del tablero. Acceso abierto mientras se integra la autenticación.
 
@@ -666,6 +668,70 @@ paths:
                 message: La franja diurna no puede cruzar la medianoche; la nocturna es la que va de la noche a la mañana.
                 errors:
                   hora_inicio: [La franja diurna no puede cruzar la medianoche; la nocturna es la que va de la noche a la mañana.]
+
+  /configuracion:
+    get:
+      tags: [Configuración]
+      operationId: verConfiguracion
+      summary: Ver los valores de operación
+      description: |
+        **Rol:** operador y administrador.
+
+        Si el administrador no ha guardado un valor, se responde el de `config/placasegura.php`
+        (confianza 0.8 y alerta 90 %). La confianza usa la misma escala de 0 a 1 de las lecturas.
+      responses:
+        '200':
+          description: Los valores vigentes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Configuracion'
+    put:
+      tags: [Configuración]
+      operationId: actualizarConfiguracion
+      summary: Cambiar el umbral de confianza y la alerta de capacidad
+      description: |
+        **Rol:** administrador.
+
+        El nuevo umbral de confianza se aplica desde la siguiente lectura del carril (F-06) y el dashboard
+        usa ambos valores. La hora de inicio del día operativo es fija: enviarla responde 422, porque
+        cambiarla movería el límite de días operativos que ya tienen cobros.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActualizarConfiguracion'
+            example:
+              umbral_confianza: 0.85
+              umbral_alerta_capacidad: 90
+      responses:
+        '200':
+          description: Los valores guardados.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Configuracion'
+              example:
+                umbral_confianza: 0.85
+                hora_inicio_dia_operativo: '06:00'
+                umbral_alerta_capacidad: 90
+        '403':
+          description: El usuario no es administrador.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Valores fuera de rango o se envió la hora de inicio del día operativo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: La confianza mínima debe estar entre 0.5 y 1 (50 % a 100 %).
+                errors:
+                  umbral_confianza: [La confianza mínima debe estar entre 0.5 y 1 (50 % a 100 %).]
 
   /dashboard/sedes:
     get:
@@ -1504,3 +1570,34 @@ components:
           type: string
           description: Formato HH:MM; distinta de la hora de inicio.
           example: '18:00'
+
+    Configuracion:
+      type: object
+      properties:
+        umbral_confianza:
+          type: number
+          description: Confianza mínima del LPR, de 0 a 1, para aceptar una lectura sin validación manual.
+          example: 0.8
+        hora_inicio_dia_operativo:
+          type: string
+          description: Hora fija (HH:MM) en que empieza el día operativo. Solo se cambia en el `.env`.
+          example: '06:00'
+        umbral_alerta_capacidad:
+          type: integer
+          description: Porcentaje de ocupación desde el que el dashboard alerta.
+          example: 90
+
+    ActualizarConfiguracion:
+      type: object
+      required: [umbral_confianza, umbral_alerta_capacidad]
+      properties:
+        umbral_confianza:
+          type: number
+          minimum: 0.5
+          maximum: 1
+          example: 0.85
+        umbral_alerta_capacidad:
+          type: integer
+          minimum: 50
+          maximum: 100
+          example: 90

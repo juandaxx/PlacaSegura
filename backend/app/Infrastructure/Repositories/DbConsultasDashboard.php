@@ -2,6 +2,7 @@
 
 namespace App\Infrastructure\Repositories;
 
+use App\Domain\Contracts\ConsultaConfiguracion;
 use App\Domain\Contracts\ConsultasDashboard;
 use DateTimeImmutable;
 use Illuminate\Database\Query\Builder;
@@ -11,6 +12,8 @@ use RuntimeException;
 /** Consultas agregadas del dashboard, optimizadas para PostgreSQL. */
 final class DbConsultasDashboard implements ConsultasDashboard
 {
+    public function __construct(private readonly ConsultaConfiguracion $configuracion) {}
+
     public function resumen(int $sedeId, DateTimeImmutable $inicio, DateTimeImmutable $finExclusivo, bool $esAdministrador): array
     {
         $sede = DB::table('sedes')->where('id', $sedeId)->first();
@@ -43,12 +46,8 @@ final class DbConsultasDashboard implements ConsultasDashboard
             ->keyBy('estado');
 
         $lecturasManual = (clone $eventos)->where('e.lectura_manual', true)->count();
-        $confianzaConfigurada = DB::table('configuracion')
-            ->where('clave', 'umbral_confianza')
-            ->value('valor');
-        $umbralConfianza = is_numeric($confianzaConfigurada)
-            ? (float) $confianzaConfigurada
-            : (float) config('placasegura.umbral_confianza', 70);
+        // Mismo umbral (escala 0 a 1) que usa el carril para pedir validacion manual.
+        $umbralConfianza = $this->configuracion->parametros()->umbralConfianza;
 
         $lecturasBajaConfianza = (clone $eventos)
             ->whereNotNull('e.confianza')
@@ -137,7 +136,7 @@ final class DbConsultasDashboard implements ConsultasDashboard
             ->selectRaw('SUM(total) AS total')
             ->groupBy('sede_id');
 
-        $umbral = (float) config('placasegura.umbral_alerta_capacidad', 90);
+        $umbral = $this->configuracion->parametros()->umbralAlertaCapacidad;
         $sedesEnAlerta = DB::table('cupos as c')
             ->leftJoinSub(clone $ingresos, 'i', function ($join): void {
                 $join->on('i.sede_id', '=', 'c.sede_id')

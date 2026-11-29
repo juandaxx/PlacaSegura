@@ -7,6 +7,7 @@ use App\Application\UseCases\ListarSedesDashboard;
 use App\Application\UseCases\ObtenerActividadDashboard;
 use App\Application\UseCases\ObtenerComparativoDashboard;
 use App\Application\UseCases\ObtenerResumenDashboard;
+use App\Domain\Contracts\ConsultaConfiguracion;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Dashboard\ActividadDashboardRequest;
 use App\Http\Requests\Dashboard\ComparativoDashboardRequest;
@@ -26,7 +27,7 @@ class DashboardController extends Controller
         ]);
     }
 
-    public function resumen(ResumenDashboardRequest $request, ObtenerResumenDashboard $obtener, PeriodoDashboard $periodos): ResumenDashboardResource
+    public function resumen(ResumenDashboardRequest $request, ObtenerResumenDashboard $obtener, ConsultaConfiguracion $configuracion): ResumenDashboardResource
     {
         $filtros = $request->validated();
         $resumen = $obtener->ejecutar(
@@ -36,7 +37,7 @@ class DashboardController extends Controller
             rol: (string) ($request->user()?->rol ?? 'administrador'),
         );
         $resumen['periodo'] = ['desde' => $filtros['desde'], 'hasta' => $filtros['hasta']];
-        $resumen['umbral_alerta_capacidad'] = (float) config('placasegura.umbral_alerta_capacidad', 90);
+        $resumen['umbral_alerta_capacidad'] = $configuracion->parametros()->umbralAlertaCapacidad;
 
         return new ResumenDashboardResource($resumen);
     }

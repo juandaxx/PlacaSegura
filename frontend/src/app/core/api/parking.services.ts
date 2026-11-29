@@ -157,13 +157,18 @@ export interface UsersService {
   update(id: string | number, changes: CambiosUsuario): Observable<UsuarioGestion>;
 }
 export interface SystemConfiguration {
+  /** Confianza mínima del LPR, de 0 a 1. */
   readonly umbral_confianza: number;
+  /** Fija en el backend: no se envía al guardar. */
   readonly hora_inicio_dia_operativo: string;
+  /** Porcentaje entero de 50 a 100. */
   readonly umbral_alerta_capacidad: number;
 }
+/** Valores que el administrador puede cambiar (PUT /api/configuracion). */
+export type CambiosConfiguracion = Pick<SystemConfiguration, 'umbral_confianza' | 'umbral_alerta_capacidad'>;
 export interface SystemConfigurationService {
   get(): Observable<SystemConfiguration>;
-  update(configuration: SystemConfiguration): Observable<SystemConfiguration>;
+  update(changes: CambiosConfiguracion): Observable<SystemConfiguration>;
 }
 
 /** Cobro tal como lo devuelve el backend (CobroResource). */
@@ -684,9 +689,25 @@ export class MockSystemConfigurationService implements SystemConfigurationServic
   };
 
   get(): Observable<SystemConfiguration> { return of({ ...this.configuration }); }
-  update(configuration: SystemConfiguration): Observable<SystemConfiguration> {
-    this.configuration = { ...configuration };
+  update(changes: CambiosConfiguracion): Observable<SystemConfiguration> {
+    this.configuration = { ...this.configuration, ...changes };
     return of({ ...this.configuration });
+  }
+}
+
+export class HttpSystemConfigurationService implements SystemConfigurationService {
+  private readonly http = inject(HttpClient);
+  private readonly endpoint = `${environment.apiUrl}/configuracion`;
+
+  get(): Observable<SystemConfiguration> {
+    return this.http.get<SystemConfiguration>(this.endpoint);
+  }
+
+  update(changes: CambiosConfiguracion): Observable<SystemConfiguration> {
+    return this.http.put<SystemConfiguration>(this.endpoint, {
+      umbral_confianza: changes.umbral_confianza,
+      umbral_alerta_capacidad: changes.umbral_alerta_capacidad,
+    });
   }
 }
 
@@ -711,4 +732,5 @@ export const HTTP_BACKEND_PROVIDERS: Provider[] = [
   { provide: TARIFF_SERVICE, useClass: HttpTarifaService },
   { provide: EVENTS_AND_CHARGES_SERVICE, useClass: HttpEventsAndChargesService },
   { provide: USERS_SERVICE, useClass: HttpUsersService },
+  { provide: SYSTEM_CONFIGURATION_SERVICE, useClass: HttpSystemConfigurationService },
 ];

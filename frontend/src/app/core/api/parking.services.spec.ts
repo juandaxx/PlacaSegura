@@ -2,7 +2,10 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Cobro } from '../models/parking.models';
-import { ChargeLogEntry, HttpEventsAndChargesService, HttpPaymentService, cumpleReglaTarifaNocturna } from './parking.services';
+import {
+  ChargeLogEntry, HttpEventsAndChargesService, HttpPaymentService, HttpSystemConfigurationService, HttpUsersService,
+  SystemConfiguration, UsuarioGestion, cumpleReglaTarifaNocturna,
+} from './parking.services';
 
 const COBRO_API = {
   id: 9, sede_id: 2, placa: 'ABC123', dia_operativo: '2026-11-29', valor: 5000, estado: 'pendiente', evento_ingreso_id: 31,
@@ -61,6 +64,44 @@ describe('Servicios HTTP de cobros', () => {
     http.expectOne(request => request.url.endsWith('/dashboard/sedes')).flush(SEDES);
 
     expect(resultado).toMatchObject({ id: 9, valor: 5000, tarifaAplicada: 'diurna', sede: 'Sede norte' });
+  });
+});
+
+describe('Servicios HTTP de usuarios y configuración', () => {
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => http.verify());
+
+  it('guarda solo los valores editables de la configuración', () => {
+    const service = TestBed.runInInjectionContext(() => new HttpSystemConfigurationService());
+    const actual: SystemConfiguration = { umbral_confianza: 0.85, hora_inicio_dia_operativo: '06:00', umbral_alerta_capacidad: 90 };
+    let resultado: SystemConfiguration | undefined;
+
+    service.update(actual).subscribe(configuracion => resultado = configuracion);
+    const guardar = http.expectOne(request => request.url.endsWith('/configuracion'));
+    expect(guardar.request.method).toBe('PUT');
+    expect(guardar.request.body).toEqual({ umbral_confianza: 0.85, umbral_alerta_capacidad: 90 });
+    guardar.flush(actual);
+
+    expect(resultado).toEqual(actual);
+  });
+
+  it('desenvuelve el usuario editado de la respuesta "data"', () => {
+    const service = TestBed.runInInjectionContext(() => new HttpUsersService());
+    let resultado: UsuarioGestion | undefined;
+
+    service.update(7, { activo: false }).subscribe(usuario => resultado = usuario);
+    const editar = http.expectOne(request => request.url.endsWith('/usuarios/7'));
+    expect(editar.request.method).toBe('PUT');
+    expect(editar.request.body).toEqual({ activo: false });
+    editar.flush({ data: { id: 7, nombre: 'Ana', email: 'ana@placasegura.test', rol: 'operador', activo: false } });
+
+    expect(resultado).toMatchObject({ id: 7, activo: false });
   });
 });
 

@@ -7,11 +7,13 @@ use App\Domain\Contracts\ConsultasDashboard;
 use App\Domain\Contracts\CobroRepository;
 use App\Domain\Contracts\ConfiguracionOperativa;
 use App\Domain\Contracts\ConsultaCobros;
+use App\Domain\Contracts\ConsultaConfiguracion;
 use App\Domain\Contracts\ConsultaEventos;
 use App\Domain\Contracts\ConsultaTarifas;
 use App\Domain\Contracts\CupoRepository;
 use App\Domain\Contracts\EventoAccesoRepository;
 use App\Domain\Contracts\FranjaRepository;
+use App\Domain\Contracts\GestionConfiguracion;
 use App\Domain\Contracts\GestionCupos;
 use App\Domain\Contracts\GestionFranjas;
 use App\Domain\Contracts\GestionUsuarios;
@@ -63,6 +65,8 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(FranjaRepository::class, EloquentFranjaRepository::class);
         $this->app->bind(GestionFranjas::class, EloquentFranjaRepository::class);
         $this->app->bind(ConfiguracionOperativa::class, EloquentConfiguracionOperativa::class);
+        $this->app->bind(ConsultaConfiguracion::class, EloquentConfiguracionOperativa::class);
+        $this->app->bind(GestionConfiguracion::class, EloquentConfiguracionOperativa::class);
         $this->app->bind(GestionUsuarios::class, EloquentUsuarioRepository::class);
     }
 
