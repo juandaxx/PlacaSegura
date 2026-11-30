@@ -1,6 +1,9 @@
-import { Component, input, output } from '@angular/core';
+import { Component, inject, input, output } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink, RouterLinkActive } from '@angular/router';
+import { map } from 'rxjs';
+import { AUTH_SERVICE } from '../../core/api/parking.services';
 
 interface NavigationItem {
   readonly label: string;
@@ -28,8 +31,10 @@ interface NavigationItem {
       <nav aria-label="Navegación principal" class="flex-1 space-y-1 overflow-y-auto px-3 py-6">
         <p class="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-sidebar-muted">Operación</p>
         @for (item of operationItems; track item.label) { <ng-container *ngTemplateOutlet="navItem; context: { $implicit: item }" /> }
-        <p class="mb-3 mt-8 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-sidebar-muted">Administración</p>
-        @for (item of adminItems; track item.label) { <ng-container *ngTemplateOutlet="navItem; context: { $implicit: item }" /> }
+        @if (esAdministrador()) {
+          <p class="mb-3 mt-8 px-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-sidebar-muted">Administración</p>
+          @for (item of adminItems; track item.label) { <ng-container *ngTemplateOutlet="navItem; context: { $implicit: item }" /> }
+        }
       </nav>
       <div class="border-t border-white/10 px-6 py-4 text-xs text-sidebar-muted">Sistema de parqueadero</div>
     </aside>
@@ -52,6 +57,11 @@ interface NavigationItem {
 export class SidebarComponent {
   readonly open = input(false);
   readonly closeMenu = output<void>();
+  /** La sección Administración es solo del administrador; sus rutas también lo exigen (app.routes.ts). */
+  protected readonly esAdministrador = toSignal(
+    inject(AUTH_SERVICE).sessionUser().pipe(map(user => user?.rol === 'administrador')),
+    { initialValue: false },
+  );
   protected readonly operationItems: NavigationItem[] = [
     { label: 'Carril de entrada', icon: '↘', available: true, route: '/entrada' },
     { label: 'Carril de salida', icon: '↗', available: true, route: '/salida' },

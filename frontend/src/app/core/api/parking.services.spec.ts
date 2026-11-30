@@ -1,9 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Cobro } from '../models/parking.models';
+import { Cobro, Usuario } from '../models/parking.models';
 import {
-  ChargeLogEntry, ExitSession, HttpEventsAndChargesService, HttpExitService, HttpParkingCapacityService, HttpPaymentService,
+  ChargeLogEntry, ExitSession, HttpAuthService, HttpEventsAndChargesService, HttpExitService, HttpParkingCapacityService, HttpPaymentService,
   HttpSystemConfigurationService, HttpTarifaService, HttpUsersService, LaneOption,
   SystemConfiguration, UsuarioGestion, cumpleReglaTarifaNocturna,
 } from './parking.services';
@@ -212,6 +212,34 @@ describe('HttpParkingCapacityService: carriles', () => {
     crear.flush({ id: 3, sede_id: 2, nombre: 'Entrada 1', tipo: 'entrada' });
 
     expect(creado).toEqual({ id: 3, sede_id: 2, nombre: 'Entrada 1', tipo: 'entrada' });
+  });
+});
+
+describe('HttpAuthService: usuario de la sesión', () => {
+  const OPERADOR: Usuario = { id: 2, nombre: 'Operador', email: 'operador@placasegura.test', rol: 'operador' };
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    http = TestBed.inject(HttpTestingController);
+    localStorage.setItem('placasegura_token', 'token-de-prueba');
+  });
+
+  afterEach(() => {
+    // verify() también comprueba que sessionUser no hizo peticiones.
+    http.verify();
+    localStorage.removeItem('placasegura_token');
+  });
+
+  it('sessionUser entrega el usuario que validó currentUser, sin volver a consultar al servidor', () => {
+    const service = TestBed.runInInjectionContext(() => new HttpAuthService());
+    const vistos: Array<Usuario | null> = [];
+
+    service.sessionUser().subscribe(usuario => vistos.push(usuario));
+    service.currentUser().subscribe();
+    http.expectOne(request => request.url.endsWith('/auth/me')).flush({ user: OPERADOR });
+
+    expect(vistos).toEqual([null, OPERADOR]);
   });
 });
 
