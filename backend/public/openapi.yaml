@@ -446,9 +446,13 @@ paths:
       description: |
         **Rol:** operador y administrador.
 
-        La barrera abre solo si el cobro está pagado o no queda nada por pagar. Se revisa el último
-        cobro de la placa en la sede, no solo el del día, para que un vehículo que entró de noche no
-        salga sin pagar después de las 06:00. Un cobro en $0 (moto) no bloquea la salida.
+        La barrera abre solo si no queda nada por pagar (RN-06): se revisan todos los cobros pendientes
+        de la placa en la sede, no solo el del día. Un cobro en $0 (moto) no bloquea la salida.
+
+        **S-05:** si el vehículo sigue adentro desde un día operativo anterior (pasó las 06:00), antes de
+        decidir se genera el cobro **diurno** de cada día nuevo que lleva adentro. Por ejemplo, quien entra
+        a las 05:50, paga la nocturna y sale a las 09:00 debe pagar también el cobro diurno de ese día.
+        Si hay varias deudas, `cobro` muestra la más reciente.
       requestBody:
         required: true
         content:
@@ -498,8 +502,26 @@ paths:
                     tipo_vehiculo: moto
                     lectura_manual: false
                     cobro: { id: 42, valor: 0, estado: pendiente, franja: diurna, tarifa_tipo_vehiculo: moto }
+                diaNuevo:
+                  summary: "S-05: pagó la nocturna y sigue adentro después de las 06:00"
+                  value:
+                    evento_id: 133
+                    barrera: cerrada
+                    motivo: COBRO_PENDIENTE
+                    placa: ABC123
+                    tipo_vehiculo: carro
+                    lectura_manual: false
+                    cobro: { id: 44, valor: 5000, estado: pendiente, franja: diurna, tarifa_tipo_vehiculo: carro }
         '401':
           $ref: '#/components/responses/NoAutenticado'
+        '409':
+          description: "S-05: el vehículo lleva adentro desde otro día operativo y falta la tarifa diurna para cobrar el día nuevo. No se registra la salida."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "No hay tarifa configurada para carro en la franja diurna."
         '422':
           description: "El carril no es de salida de la sede (o datos inválidos)."
           content:
@@ -519,9 +541,12 @@ paths:
       description: |
         **Rol:** operador y administrador.
 
-        Muestra cuándo entró el vehículo, cuánto lleva, su último cobro en la sede y qué decidiría el
-        carril de salida en este momento (`salida`). No registra nada: la salida se registra con
+        Muestra cuándo entró el vehículo, cuánto lleva, el cobro que decide su salida y qué decidiría el
+        carril de salida en este momento (`salida`). No registra eventos: la salida se registra con
         `POST /accesos/salida`, que vuelve a decidir con la confianza de la lectura.
+
+        Si el vehículo lleva adentro desde un día operativo anterior, genera el cobro diurno del día en
+        curso (S-05), igual que la salida. Consultar varias veces no lo duplica (un cobro por día, RN-04).
 
         El vehículo está adentro si su último paso con barrera abierta en la sede es un ingreso; es la
         misma regla de los cupos ocupados. Los rechazos (lectura manual pendiente, sin cupo, salida con
@@ -563,6 +588,16 @@ paths:
                     minutos_dentro: 150
                     cobro: { id: 41, valor: 5000, estado: pagado, franja: diurna, dia_operativo: '2026-11-20', pase_vigente_hasta: '2026-11-21T05:59:59-05:00' }
                     salida: { barrera: abierta, motivo: PASE_VIGENTE }
+                diaNuevo:
+                  summary: "S-05: entró ayer y sigue adentro; se generó el cobro diurno de hoy"
+                  value:
+                    placa: ABC123
+                    sede_id: 1
+                    tipo_vehiculo: carro
+                    ingreso: { evento_id: 120, carril_id: 1, fecha_hora: '2026-11-20T08:00:00-05:00', lectura_manual: false }
+                    minutos_dentro: 1500
+                    cobro: { id: 44, valor: 5000, estado: pendiente, franja: diurna, dia_operativo: '2026-11-21', pase_vigente_hasta: null }
+                    salida: { barrera: cerrada, motivo: COBRO_PENDIENTE }
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '404':
@@ -573,6 +608,14 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 message: No hay un ingreso activo de la placa ABC123 en esta sede.
+        '409':
+          description: "S-05: lleva adentro desde otro día operativo y falta la tarifa diurna para cobrar el día nuevo."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "No hay tarifa configurada para carro en la franja diurna."
         '422':
           description: "Falta la sede."
           content:
@@ -2546,7 +2589,9 @@ components:
         cobro:
           type: object
           nullable: true
-          description: Último cobro de la placa en la sede (el mismo que revisa la salida); null si no tiene.
+          description: |
+            Cobro que decide la salida: si hay deudas, la más reciente (incluido el cobro del día nuevo de S-05);
+            si no, el último cobro de la placa en la sede. null si no tiene.
           properties:
             id:
               type: integer

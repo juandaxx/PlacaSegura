@@ -82,6 +82,19 @@ final class EloquentCobroRepository implements CobroRepository, ConsultaCobros
         return $modelo === null ? null : $this->aCobro($modelo);
     }
 
+    public function pendientesDeLaPlaca(string $placa, int $sedeId): array
+    {
+        return CobroModelo::with(self::RELACIONES)
+            ->where('placa', $placa)
+            ->where('sede_id', $sedeId)
+            ->where('estado', EstadoCobro::Pendiente->value)
+            ->orderByDesc('dia_operativo')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (CobroModelo $modelo) => $this->aCobro($modelo))
+            ->all();
+    }
+
     public function crearSiNoExiste(
         int $sedeId,
         Tarifa $tarifa,
