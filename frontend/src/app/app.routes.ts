@@ -52,11 +52,13 @@ export const routes: Routes = [
       { path: '', loadComponent: () => import('./features/operador/pagos/portal-pagos.component').then(module => module.PortalPagosComponent) },
     ],
   },
+  // Administracion (tarifas, eventos y cobros, usuarios, configuracion): solo el administrador.
+  // Al operador que entre por la URL, roleGuard lo devuelve al dashboard.
   {
     path: 'tarifas',
     component: DashboardLayoutComponent,
     canActivate: [authGuard, roleGuard],
-    data: { roles: ['operador', 'administrador'] },
+    data: { roles: ['administrador'] },
     children: [
       { path: '', loadComponent: () => import('./features/administracion/tarifas/tarifas.component').then(module => module.TarifasComponent) },
     ],
@@ -65,7 +67,7 @@ export const routes: Routes = [
     path: 'eventos-cobros',
     component: DashboardLayoutComponent,
     canActivate: [authGuard, roleGuard],
-    data: { roles: ['operador', 'administrador'] },
+    data: { roles: ['administrador'] },
     children: [
       { path: '', loadComponent: () => import('./features/administracion/eventos-cobros/eventos-cobros.component').then(module => module.EventosCobrosComponent) },
     ],

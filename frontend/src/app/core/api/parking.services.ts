@@ -49,7 +49,13 @@ export interface ExitService {
 
 export interface AuthCredentials { readonly email: string; readonly password: string; }
 export interface AuthService {
+  /** Valida la sesión con el servidor (GET /auth/me). */
   currentUser(): Observable<Usuario | null>;
+  /**
+   * Usuario de la sesión ya validada, sin consultar al servidor. Los guards de las rutas
+   * la validan antes de mostrar cada pantalla; sirve para el menú, que se dibuja en cada navegación.
+   */
+  sessionUser(): Observable<Usuario | null>;
   signIn(credentials: AuthCredentials): Observable<Usuario | null>;
   signOut(): Observable<void>;
 }
@@ -240,6 +246,7 @@ export const SYSTEM_CONFIGURATION_SERVICE = new InjectionToken<SystemConfigurati
 export class MockAuthService implements AuthService {
   private readonly user = new BehaviorSubject<Usuario | null>(null);
   currentUser(): Observable<Usuario | null> { return this.user.asObservable(); }
+  sessionUser(): Observable<Usuario | null> { return this.user.asObservable(); }
   signIn(credentials: AuthCredentials): Observable<Usuario | null> {
     const isAdmin = credentials.email.trim().toLowerCase().startsWith('admin@');
     const user: Usuario = {
@@ -269,6 +276,10 @@ export class HttpAuthService implements AuthService {
       tap(user => this.user.next(user)),
       catchError(() => { this.clearSession(); return of(null); }),
     );
+  }
+
+  sessionUser(): Observable<Usuario | null> {
+    return this.user.asObservable();
   }
 
   signIn(credentials: AuthCredentials): Observable<Usuario | null> {
