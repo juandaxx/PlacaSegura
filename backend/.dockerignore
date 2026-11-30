@@ -1,0 +1,26 @@
+# Secretos y configuracion local: en Docker las variables llegan desde docker-compose.yml.
+.env
+.env.*
+!.env.example
+
+# Se instalan dentro de la imagen.
+vendor/
+node_modules/
+
+# Pruebas: se ejecutan fuera del contenedor (php artisan test).
+tests/
+phpunit.xml
+.phpunit.cache/
+.phpunit.result.cache
+
+# Archivos generados en la maquina de cada uno.
+storage/logs/*
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/framework/testing/*
+bootstrap/cache/*.php
+database/database.sqlite
+
+Dockerfile
+.dockerignore

@@ -8,4 +8,7 @@ return [
     'umbral_confianza' => (float) env('PLACA_SEGURA_UMBRAL_CONFIANZA', 0.8),
     // Porcentaje entero de ocupacion (50 a 100) desde el que el dashboard alerta.
     'umbral_alerta_capacidad' => (int) env('PLACA_SEGURA_UMBRAL_ALERTA_CAPACIDAD', 90),
+    // Proxies cuyo X-Forwarded-For se acepta ("*" = todos, o IPs separadas por comas). Vacio = ninguno.
+    // En Docker el backend solo es accesible por Nginx, asi que ahi vale "*".
+    'proxies_confiables' => env('TRUSTED_PROXIES'),
 ];
