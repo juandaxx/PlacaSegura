@@ -2,15 +2,16 @@
 
 namespace Tests\Feature\Api;
 
-use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\IniciaSesion;
 use Tests\TestCase;
 
 class PagoEndpointTest extends TestCase
 {
     use RefreshDatabase;
+    use IniciaSesion;
 
     private const REFERENCIA = 'CAJA1-20261120-0007';
 
@@ -41,6 +42,7 @@ class PagoEndpointTest extends TestCase
             'sede_id' => $sedeId, 'tarifa_id' => $tarifaId, 'evento_ingreso_id' => $eventoId, 'placa' => 'ABC123',
             'dia_operativo' => '2026-11-20', 'valor' => 5000, 'estado' => 'pendiente',
         ]);
+        $this->withToken($this->tokenDe('operador@placasegura.test', 'secret'));
     }
 
     public function test_registra_el_pago_con_el_formato_del_documento(): void
@@ -101,7 +103,7 @@ class PagoEndpointTest extends TestCase
     {
         $this->postJson("/api/cobros/{$this->cobroId}/pagos", [])
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['medio', 'referencia', 'usuario_id']);
+            ->assertJsonValidationErrors(['medio', 'referencia']);
 
         $this->pagar(['medio' => 'tarjeta'])
             ->assertUnprocessable()
@@ -110,7 +112,7 @@ class PagoEndpointTest extends TestCase
 
     public function test_con_sesion_iniciada_el_operador_es_el_usuario_autenticado(): void
     {
-        $this->actingAs(User::findOrFail($this->operadorId))
+        $this->withToken($this->tokenDe('operador@placasegura.test', 'secret'))
             ->postJson("/api/cobros/{$this->cobroId}/pagos", ['medio' => 'efectivo', 'referencia' => self::REFERENCIA])
             ->assertCreated();
 
@@ -134,7 +136,7 @@ class PagoEndpointTest extends TestCase
         return array_merge([
             'medio' => 'efectivo',
             'referencia' => self::REFERENCIA,
-            // Mientras no exista el login, el operador se envia en la peticion.
+            // El backend toma el usuario desde el token de acceso.
             'usuario_id' => $this->operadorId,
         ], $cambios);
     }

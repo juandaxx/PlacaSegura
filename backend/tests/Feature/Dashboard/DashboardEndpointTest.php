@@ -5,11 +5,13 @@ namespace Tests\Feature\Dashboard;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\IniciaSesion;
 use Tests\TestCase;
 
 class DashboardEndpointTest extends TestCase
 {
     use RefreshDatabase;
+    use IniciaSesion;
 
     private int $sedeId;
 
@@ -26,6 +28,10 @@ class DashboardEndpointTest extends TestCase
     private User $operador;
 
     private User $administrador;
+
+    private string $tokenOperador;
+
+    private string $tokenAdministrador;
 
     protected function setUp(): void
     {
@@ -53,6 +59,8 @@ class DashboardEndpointTest extends TestCase
         ]);
         $this->operador = User::factory()->create(['email' => 'operador@test.local', 'rol' => 'operador']);
         $this->administrador = User::factory()->create(['email' => 'admin@test.local', 'rol' => 'administrador']);
+        $this->tokenOperador = $this->tokenDe('operador@test.local', 'password');
+        $this->tokenAdministrador = $this->tokenDe('admin@test.local', 'password');
     }
 
     public function test_ocupacion_usa_el_ultimo_evento_por_placa_y_sede_y_limita_disponibles(): void
@@ -65,7 +73,7 @@ class DashboardEndpointTest extends TestCase
         $this->evento('GHI789', 'ingreso', '2026-11-20 07:20:00');
         $this->evento('GHI789', 'salida', '2026-11-20 09:10:00', $this->carrilSalidaId);
 
-        $this->actingAs($this->operador)
+        $this->withToken($this->tokenOperador)
             ->getJson($this->urlResumen('2026-11-20', '2026-11-20'))
             ->assertOk()
             ->assertJsonPath('ocupacion.0.dentro', 2)
@@ -85,7 +93,7 @@ class DashboardEndpointTest extends TestCase
         $this->pago($cobroPagado, 'A-0630-NEXT', '2026-11-21 06:30:00', 40);
         $this->assertDatabaseHas('cobros', ['id' => $cobroPendiente, 'estado' => 'pendiente']);
 
-        $this->actingAs($this->administrador)
+        $this->withToken($this->tokenAdministrador)
             ->getJson($this->urlResumen('2026-11-20', '2026-11-20'))
             ->assertOk()
             ->assertJsonPath('recaudo.total', 50)
@@ -95,24 +103,24 @@ class DashboardEndpointTest extends TestCase
 
     public function test_el_modo_temporal_abierto_omite_recaudo_para_el_usuario_operador_de_sesion(): void
     {
-        $this->actingAs($this->operador)
+        $this->withToken($this->tokenOperador)
             ->getJson($this->urlResumen('2026-11-20', '2026-11-20'))
             ->assertOk()
             ->assertJsonMissingPath('recaudo');
 
-        $this->actingAs($this->operador)
+        $this->withToken($this->tokenOperador)
             ->getJson('/api/dashboard/comparativo-sedes?desde=2026-11-20&hasta=2026-11-20')
             ->assertOk();
     }
 
     public function test_administrador_recibe_recaudo_y_comparativo(): void
     {
-        $this->actingAs($this->administrador)
+        $this->withToken($this->tokenAdministrador)
             ->getJson($this->urlResumen('2026-11-20', '2026-11-20'))
             ->assertOk()
             ->assertJsonPath('recaudo.total', 0);
 
-        $this->actingAs($this->administrador)
+        $this->withToken($this->tokenAdministrador)
             ->getJson('/api/dashboard/comparativo-sedes?desde=2026-11-20&hasta=2026-11-20')
             ->assertOk()
             ->assertJsonPath('0.sede.nombre', 'Sede Centro');
@@ -125,7 +133,7 @@ class DashboardEndpointTest extends TestCase
         $this->evento('LOW123', 'ingreso', '2026-11-20 09:00:00', $this->carrilEntradaId, 0.79);
         $this->evento('OK1234', 'ingreso', '2026-11-20 10:00:00', $this->carrilEntradaId, 0.80);
 
-        $this->actingAs($this->operador)
+        $this->withToken($this->tokenOperador)
             ->getJson($this->urlResumen('2026-11-20', '2026-11-20'))
             ->assertOk()
             ->assertJsonPath('lecturas_manuales.cantidad', 1)
@@ -137,13 +145,13 @@ class DashboardEndpointTest extends TestCase
     {
         $this->evento('ABC123', 'ingreso', '2026-11-20 08:00:00');
 
-        $this->actingAs($this->operador)
+        $this->withToken($this->tokenOperador)
             ->getJson('/api/dashboard/sedes')
             ->assertOk()
             ->assertJsonPath('sedes.0.id', $this->sedeId)
             ->assertJsonStructure(['sedes' => [['id', 'nombre']], 'hoy_operativo']);
 
-        $this->actingAs($this->operador)
+        $this->withToken($this->tokenOperador)
             ->getJson('/api/dashboard/actividad?sede_id='.$this->sedeId.'&limite=1')
             ->assertOk()
             ->assertJsonCount(1)
@@ -151,15 +159,17 @@ class DashboardEndpointTest extends TestCase
             ->assertJsonPath('0.lectura_manual', false);
     }
 
-    public function test_no_exige_autenticacion_y_sigue_validando_sede_y_rango(): void
+    public function test_exige_autenticacion_y_sigue_validando_sede_y_rango(): void
     {
-        $this->getJson('/api/dashboard/sedes')->assertOk();
+        $this->getJson('/api/dashboard/sedes')->assertUnauthorized();
 
-        $this->getJson('/api/dashboard/resumen?sede_id=9999&desde=2026-11-22&hasta=2026-11-20')
+        $this->withToken($this->tokenOperador)
+            ->getJson('/api/dashboard/resumen?sede_id=9999&desde=2026-11-22&hasta=2026-11-20')
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['sede_id', 'hasta']);
 
-        $this->getJson('/api/dashboard/actividad?sede_id='.$this->sedeId.'&limite=51')
+        $this->withToken($this->tokenOperador)
+            ->getJson('/api/dashboard/actividad?sede_id='.$this->sedeId.'&limite=51')
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['limite']);
     }
