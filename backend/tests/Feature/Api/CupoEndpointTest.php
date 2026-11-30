@@ -6,18 +6,24 @@ use App\Domain\Contracts\Reloj;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\IniciaSesion;
 use Tests\Dobles\RelojFijo;
 use Tests\TestCase;
 
 class CupoEndpointTest extends TestCase
 {
     use RefreshDatabase;
+    use IniciaSesion;
 
     private int $sedeId;
 
     private int $entradaId;
 
     private int $motoId;
+
+    private string $tokenOperador;
+
+    private string $tokenAdministrador;
 
     protected function setUp(): void
     {
@@ -42,11 +48,16 @@ class CupoEndpointTest extends TestCase
             ['sede_id' => $this->sedeId, 'tipo_vehiculo_id' => $this->motoId, 'total' => 1],
         ]);
         DB::table('configuracion')->insert(['clave' => 'umbral_confianza', 'valor' => '0.80']);
+
+        $operador = $this->crearSesionComo('operador');
+        $administrador = $this->crearSesionComo('administrador');
+        $this->tokenOperador = $operador['token'];
+        $this->tokenAdministrador = $administrador['token'];
     }
 
     public function test_muestra_el_cupo_de_cada_tipo_de_vehiculo(): void
     {
-        $this->getJson("/api/sedes/{$this->sedeId}/cupos")
+        $this->consultarCupos()
             ->assertOk()
             ->assertExactJson([
                 'sede_id' => $this->sedeId,
@@ -66,7 +77,7 @@ class CupoEndpointTest extends TestCase
         $this->ingreso('GHI789')->assertJsonPath('motivo', 'SIN_CUPO');
 
         // El intento rechazado no cuenta como vehiculo adentro.
-        $this->getJson("/api/sedes/{$this->sedeId}/cupos")
+        $this->consultarCupos()
             ->assertOk()
             ->assertJsonPath('cupos.0.ocupados', 2)
             ->assertJsonPath('cupos.0.disponibles', 0);
@@ -76,7 +87,7 @@ class CupoEndpointTest extends TestCase
     {
         $this->ingreso('XYZ12A', confianza: 0.3)->assertJsonPath('motivo', 'LECTURA_MANUAL');
 
-        $this->getJson("/api/sedes/{$this->sedeId}/cupos")->assertJsonPath('cupos.1.ocupados', 0);
+        $this->consultarCupos()->assertJsonPath('cupos.1.ocupados', 0);
     }
 
     public function test_define_los_cupos_y_conserva_los_tipos_que_no_se_envian(): void
@@ -104,7 +115,7 @@ class CupoEndpointTest extends TestCase
 
     public function test_valida_los_cupos(): void
     {
-        $this->putJson("/api/sedes/{$this->sedeId}/cupos", [])
+        $this->withToken($this->tokenAdministrador)->putJson("/api/sedes/{$this->sedeId}/cupos", [])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['cupos']);
 
@@ -123,13 +134,13 @@ class CupoEndpointTest extends TestCase
 
     public function test_una_sede_inexistente_responde_404(): void
     {
-        $this->getJson('/api/sedes/9999/cupos')->assertNotFound();
-        $this->putJson('/api/sedes/9999/cupos', ['cupos' => [['tipo_vehiculo' => 'carro', 'total' => 5]]])->assertNotFound();
+        $this->consultarCupos('/api/sedes/9999/cupos')->assertNotFound();
+        $this->withToken($this->tokenAdministrador)->putJson('/api/sedes/9999/cupos', ['cupos' => [['tipo_vehiculo' => 'carro', 'total' => 5]]])->assertNotFound();
     }
 
     private function ingreso(string $placa, float $confianza = 0.95): TestResponse
     {
-        return $this->postJson('/api/accesos/ingreso', [
+        return $this->withToken($this->tokenOperador)->postJson('/api/accesos/ingreso', [
             'placa' => $placa, 'confianza' => $confianza, 'sede_id' => $this->sedeId, 'carril_id' => $this->entradaId,
         ]);
     }
@@ -139,6 +150,11 @@ class CupoEndpointTest extends TestCase
      */
     private function definir(array $cupos): TestResponse
     {
-        return $this->putJson("/api/sedes/{$this->sedeId}/cupos", ['cupos' => $cupos]);
+        return $this->withToken($this->tokenAdministrador)->putJson("/api/sedes/{$this->sedeId}/cupos", ['cupos' => $cupos]);
+    }
+
+    private function consultarCupos(?string $ruta = null): TestResponse
+    {
+        return $this->withToken($this->tokenOperador)->getJson($ruta ?? "/api/sedes/{$this->sedeId}/cupos");
     }
 }

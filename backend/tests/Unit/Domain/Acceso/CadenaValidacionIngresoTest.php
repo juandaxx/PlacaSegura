@@ -23,7 +23,10 @@ class CadenaValidacionIngresoTest extends TestCase
 {
     public function test_si_ninguna_validacion_decide_la_barrera_abre(): void
     {
-        $this->assertSame(MotivoAcceso::Ok, $this->cadena(cupoTotal: 10)->evaluar($this->contexto()));
+        $motivo = $this->cadena(cupoTotal: 10)->evaluar($this->contexto());
+
+        $this->assertSame(MotivoAcceso::Ok, $motivo);
+        $this->assertTrue($motivo->abreBarrera());
     }
 
     public function test_con_confianza_baja_pide_lectura_manual_antes_de_revisar_el_cupo(): void
@@ -31,6 +34,7 @@ class CadenaValidacionIngresoTest extends TestCase
         $motivo = $this->cadena(cupoTotal: 1, ocupados: 1)->evaluar($this->contexto(confianza: 0.5));
 
         $this->assertSame(MotivoAcceso::LecturaManual, $motivo);
+        $this->assertFalse($motivo->abreBarrera());
     }
 
     public function test_una_lectura_ya_validada_por_el_operador_no_revisa_la_confianza(): void
@@ -45,6 +49,7 @@ class CadenaValidacionIngresoTest extends TestCase
         $motivo = $this->cadena(cupoTotal: 1, ocupados: 1)->evaluar($this->contexto(cobroDelDia: EstadoCobro::Pagado));
 
         $this->assertSame(MotivoAcceso::SinCupo, $motivo);
+        $this->assertFalse($motivo->abreBarrera());
     }
 
     public function test_con_el_cobro_del_dia_pagado_entra_con_pase_vigente(): void
@@ -52,6 +57,7 @@ class CadenaValidacionIngresoTest extends TestCase
         $motivo = $this->cadena()->evaluar($this->contexto(cobroDelDia: EstadoCobro::Pagado));
 
         $this->assertSame(MotivoAcceso::PaseVigente, $motivo);
+        $this->assertTrue($motivo->abreBarrera());
     }
 
     public function test_un_cobro_del_dia_pendiente_no_es_pase_vigente(): void

@@ -1,5 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { AUTH_SERVICE, EXIT_SERVICE, MockAuthService, MockExitService } from '../../../core/api/parking.services';
+import { CameraPanelComponent } from '../../../shared/components/camera-panel.component';
 import { SalidaComponent } from './salida.component';
 
 async function estabilizar(fixture: ComponentFixture<SalidaComponent>): Promise<void> {
@@ -24,6 +26,10 @@ async function renderizar(): Promise<ComponentFixture<SalidaComponent>> {
 }
 
 async function consultar(fixture: ComponentFixture<SalidaComponent>, placa: string): Promise<HTMLElement> {
+  const camera = fixture.debugElement.query(By.directive(CameraPanelComponent)).componentInstance as CameraPanelComponent;
+  camera.plateRead.emit({ placa, confianza: 0.95 });
+  await estabilizar(fixture);
+
   const element = fixture.nativeElement as HTMLElement;
   const input = element.querySelector<HTMLInputElement>('#placa-salida')!;
   input.value = placa;

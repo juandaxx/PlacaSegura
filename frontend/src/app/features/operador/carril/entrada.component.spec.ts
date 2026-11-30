@@ -1,6 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { Observable, of } from 'rxjs';
 import { AUTH_SERVICE, ENTRY_LANE_SERVICE, EntryReading, EntryResult, MockAuthService, MockLaneService } from '../../../core/api/parking.services';
+import { CameraPanelComponent } from '../../../shared/components/camera-panel.component';
 import { EntradaComponent } from './entrada.component';
 
 /** Carril que deja la lectura pendiente de validacion manual y registra las confirmaciones. */
@@ -38,7 +40,10 @@ async function estabilizar(fixture: ComponentFixture<EntradaComponent>): Promise
   fixture.detectChanges();
 }
 
-async function procesarIngreso(fixture: ComponentFixture<EntradaComponent>): Promise<void> {
+async function procesarIngreso(fixture: ComponentFixture<EntradaComponent>, confianza = 0.95): Promise<void> {
+  const camera = fixture.debugElement.query(By.directive(CameraPanelComponent)).componentInstance as CameraPanelComponent;
+  camera.plateRead.emit({ placa: 'ABC123', confianza });
+  await estabilizar(fixture);
   (fixture.nativeElement as HTMLElement).querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await estabilizar(fixture);
 }
@@ -47,7 +52,7 @@ describe('EntradaComponent', () => {
   it('registra la lectura simulada y muestra la barrera abierta', async () => {
     const fixture = await renderizar(new MockLaneService());
 
-    await procesarIngreso(fixture);
+    await procesarIngreso(fixture, 0.95);
 
     const content = (fixture.nativeElement as HTMLElement).textContent ?? '';
     expect(content).toContain('Carril de entrada');
@@ -60,7 +65,7 @@ describe('EntradaComponent', () => {
     const carril = new CarrilConLecturaManual();
     const fixture = await renderizar(carril);
 
-    await procesarIngreso(fixture);
+    await procesarIngreso(fixture, 0.3);
 
     const element = fixture.nativeElement as HTMLElement;
     expect(element.textContent).toContain('Validación manual requerida');
