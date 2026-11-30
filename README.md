@@ -8,12 +8,31 @@ barrera abre. Backend en Laravel 12 (PHP 8.4) con PostgreSQL 18 y frontend en An
 
 Requisito: [Docker Desktop](https://www.docker.com/products/docker-desktop/) con Docker Compose.
 
+**Con doble clic:**
+
+| Sistema | Iniciar | Detener (conserva los datos) |
+|---|---|---|
+| Windows | `PlacaSegura.exe` (o `iniciar.bat`) | Tecla **D** al final de `PlacaSegura.exe`, `PlacaSegura.exe detener` o `detener.bat` |
+| macOS / Linux | `sh iniciar.sh` | `docker compose down` |
+
+Revisa que Docker esté corriendo (en Windows abre Docker Desktop si está cerrado), construye y
+levanta los contenedores, espera a que estén listos, muestra las direcciones y los usuarios de
+prueba y abre la aplicación en el navegador. `PlacaSegura.exe` debe quedar en la carpeta del
+proyecto, junto a `docker-compose.yml`.
+
+El código de `PlacaSegura.exe` está en `launcher/PlacaSegura.cs`. Para recompilarlo, ejecute
+`launcher/compilar.bat`: usa el compilador de C# que trae Windows (.NET Framework 4), sin instalar
+nada. Si Windows muestra "Windows protegió su PC" (pasa con ejecutables descargados de internet sin
+firma digital), elija **Más información → Ejecutar de todas formas**, o use `iniciar.bat`.
+
+**Con un comando**, en cualquier sistema:
+
 ```bash
 docker compose up --build
 ```
 
-La primera vez tarda unos minutos (instala dependencias y compila Angular). Cuando los tres
-contenedores estén sanos:
+La primera vez tarda unos minutos (instala dependencias y compila Angular). Cuando los cuatro
+contenedores estén listos:
 
 | Qué | Dirección |
 |---|---|
@@ -40,6 +59,7 @@ noche; moto $0), cupos y la configuración. No sobrescribe lo que el administrad
 |---|---|---|
 | `frontend` | Nginx | Sirve Angular y reenvía `/api`, `/docs` y `/openapi.yaml` al backend (mismo origen, sin CORS). |
 | `backend` | PHP 8.4 + Apache | Laravel. No se publica fuera de la red de Docker. |
+| `scheduler` | La misma del backend | Programador de tareas de Laravel: a las 06:00 pasa a vencido los cobros pagados del día anterior (`cobros:vencer`). |
 | `db` | PostgreSQL 18 | Datos en el volumen `datos_postgres`, que se conserva entre reinicios. |
 
 ### Variables
