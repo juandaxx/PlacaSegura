@@ -2,6 +2,38 @@
 # Aplicacion: http://localhost:8080   (API en /api, Swagger en /docs)
 # Los valores por defecto se cambian con un archivo .env en esta carpeta (ver .env.example).
 
+# Construccion y variables que comparten el backend y el programador de tareas.
+x-backend: &backend
+  build: ./backend
+  environment:
+    APP_NAME: PlacaSegura
+    APP_ENV: production
+    APP_DEBUG: "false"
+    # Vacia: se genera una al arrancar. Para produccion, definala en el .env.
+    APP_KEY: ${APP_KEY:-}
+    APP_URL: http://localhost:${PUERTO:-8080}
+    APP_TIMEZONE: America/Bogota
+    LOG_CHANNEL: stderr
+    LOG_LEVEL: info
+    DB_CONNECTION: pgsql
+    DB_HOST: db
+    DB_PORT: "5432"
+    DB_DATABASE: ${DB_DATABASE:-placasegura}
+    DB_USERNAME: ${DB_USERNAME:-placasegura}
+    DB_PASSWORD: ${DB_PASSWORD:-placasegura}
+    SESSION_DRIVER: file
+    CACHE_STORE: file
+    QUEUE_CONNECTION: sync
+    FRONTEND_URL: http://localhost:${PUERTO:-8080}
+    # El backend solo se alcanza a traves de Nginx (frontend): se acepta su X-Forwarded-For.
+    TRUSTED_PROXIES: "*"
+    SEMBRAR_DATOS_DEMO: ${SEMBRAR_DATOS_DEMO:-true}
+    SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@placasegura.test}
+    SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Cambiar123!}
+    SEED_OPERADOR_EMAIL: ${SEED_OPERADOR_EMAIL:-operador@placasegura.test}
+    SEED_OPERADOR_PASSWORD: ${SEED_OPERADOR_PASSWORD:-Operador123!}
+  restart: unless-stopped
+
 services:
   db:
     image: postgres:18-alpine
@@ -24,38 +56,21 @@ services:
     restart: unless-stopped
 
   backend:
-    build: ./backend
-    environment:
-      APP_NAME: PlacaSegura
-      APP_ENV: production
-      APP_DEBUG: "false"
-      # Vacia: se genera una al arrancar. Para produccion, definala en el .env.
-      APP_KEY: ${APP_KEY:-}
-      APP_URL: http://localhost:${PUERTO:-8080}
-      APP_TIMEZONE: America/Bogota
-      LOG_CHANNEL: stderr
-      LOG_LEVEL: info
-      DB_CONNECTION: pgsql
-      DB_HOST: db
-      DB_PORT: "5432"
-      DB_DATABASE: ${DB_DATABASE:-placasegura}
-      DB_USERNAME: ${DB_USERNAME:-placasegura}
-      DB_PASSWORD: ${DB_PASSWORD:-placasegura}
-      SESSION_DRIVER: file
-      CACHE_STORE: file
-      QUEUE_CONNECTION: sync
-      FRONTEND_URL: http://localhost:${PUERTO:-8080}
-      # El backend solo se alcanza a traves de Nginx (frontend): se acepta su X-Forwarded-For.
-      TRUSTED_PROXIES: "*"
-      SEMBRAR_DATOS_DEMO: ${SEMBRAR_DATOS_DEMO:-true}
-      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@placasegura.test}
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Cambiar123!}
-      SEED_OPERADOR_EMAIL: ${SEED_OPERADOR_EMAIL:-operador@placasegura.test}
-      SEED_OPERADOR_PASSWORD: ${SEED_OPERADOR_PASSWORD:-Operador123!}
+    <<: *backend
     depends_on:
       db:
         condition: service_healthy
-    restart: unless-stopped
+
+  # Programador de tareas de Laravel: a las 06:00 vence los pases del dia anterior (cobros:vencer).
+  # Usa la misma imagen que el backend; arranca cuando el backend ya migro la base.
+  scheduler:
+    <<: *backend
+    entrypoint: ["php", "artisan", "schedule:work"]
+    healthcheck:
+      disable: true
+    depends_on:
+      backend:
+        condition: service_healthy
 
   frontend:
     build: ./frontend

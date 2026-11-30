@@ -1989,6 +1989,13 @@ components:
     EstadoCobro:
       type: string
       enum: [pendiente, pagado, vencido, anulado]
+      description: |
+        Ciclo de vida: Pendiente → Pagado → Vencido, o Pendiente → Anulado.
+        - `pendiente`: generado y sin pagar; es deuda y no deja salir (RN-06), aunque sea de un día anterior.
+        - `pagado`: da pase vigente hasta el fin de su día operativo (RN-03).
+        - `vencido`: estaba pagado y su día operativo terminó. Lo hace `php artisan cobros:vencer`, que el
+          programador de tareas ejecuta cada día a las 06:00 (y al arrancar el backend, para ponerse al día).
+        - `anulado`: lo anuló un administrador, con motivo registrado.
 
     Franja:
       type: string
@@ -2330,11 +2337,16 @@ components:
               type: integer
         cobros:
           type: object
+          description: Cobros de los días operativos del periodo.
           properties:
             pendientes:
-              $ref: '#/components/schemas/GrupoCobros'
+              description: Cobros sin pagar (deuda).
+              allOf:
+                - $ref: '#/components/schemas/GrupoCobros'
             vencidos:
-              $ref: '#/components/schemas/GrupoCobros'
+              description: Cobros que se pagaron y cuyo día operativo ya terminó (pase vencido); no son deuda.
+              allOf:
+                - $ref: '#/components/schemas/GrupoCobros'
         lecturas_manuales:
           type: object
           properties:
