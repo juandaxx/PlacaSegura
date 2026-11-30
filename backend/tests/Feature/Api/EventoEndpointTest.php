@@ -4,11 +4,13 @@ namespace Tests\Feature\Api;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Tests\Concerns\IniciaSesion;
 use Tests\TestCase;
 
 class EventoEndpointTest extends TestCase
 {
     use RefreshDatabase;
+    use IniciaSesion;
 
     private int $sedeId;
 
@@ -26,6 +28,7 @@ class EventoEndpointTest extends TestCase
         $this->entradaId = DB::table('carriles')->insertGetId(['sede_id' => $this->sedeId, 'nombre' => 'Entrada 1', 'tipo' => 'entrada']);
         $this->salidaId = DB::table('carriles')->insertGetId(['sede_id' => $this->sedeId, 'nombre' => 'Salida 1', 'tipo' => 'salida']);
         $this->carroId = DB::table('tipos_vehiculo')->insertGetId(['nombre' => 'carro', 'patron_placa' => '^[A-Z]{3}[0-9]{3}$']);
+        $this->iniciarSesionComo('operador');
     }
 
     public function test_lista_los_eventos_paginados_del_mas_reciente_al_mas_antiguo(): void

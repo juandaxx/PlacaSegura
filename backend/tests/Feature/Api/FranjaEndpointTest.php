@@ -6,12 +6,14 @@ use App\Domain\Contracts\Reloj;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\IniciaSesion;
 use Tests\Dobles\RelojFijo;
 use Tests\TestCase;
 
 class FranjaEndpointTest extends TestCase
 {
     use RefreshDatabase;
+    use IniciaSesion;
 
     private int $diurnaId;
 
@@ -23,6 +25,7 @@ class FranjaEndpointTest extends TestCase
 
         $this->diurnaId = DB::table('franjas')->insertGetId(['nombre' => 'diurna', 'hora_inicio' => '06:00:00', 'hora_fin' => '18:00:00']);
         $this->nocturnaId = DB::table('franjas')->insertGetId(['nombre' => 'nocturna', 'hora_inicio' => '18:00:00', 'hora_fin' => '06:00:00']);
+        $this->iniciarSesionComo('administrador');
     }
 
     public function test_lista_las_franjas_con_sus_horarios(): void
