@@ -66,8 +66,16 @@ services:
   scheduler:
     <<: *backend
     entrypoint: ["php", "artisan", "schedule:work"]
+    # La imagen trae el healthcheck del backend (consulta Apache), que aqui no corre.
+    # Este revisa que schedule:work siga siendo el proceso principal. No se puede usar
+    # "disable: true": las versiones antiguas de Compose fallan con "up --wait"
+    # ("container ... has no healthcheck configured"), y PlacaSegura.exe usa --wait.
     healthcheck:
-      disable: true
+      test: ["CMD-SHELL", "grep -q schedule:work /proc/1/cmdline"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
     depends_on:
       backend:
         condition: service_healthy
