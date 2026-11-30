@@ -61,6 +61,14 @@ final class EloquentCobroRepository implements CobroRepository, ConsultaCobros
         CobroModelo::whereKey($id)->update(['estado' => $estado->value]);
     }
 
+    public function vencerPagadosAnterioresA(DateTimeImmutable $diaOperativo): int
+    {
+        return CobroModelo::query()
+            ->where('estado', EstadoCobro::Pagado->value)
+            ->where('dia_operativo', '<', $diaOperativo->format('Y-m-d'))
+            ->update(['estado' => EstadoCobro::Vencido->value]);
+    }
+
     public function anular(int $id, Anulacion $anulacion): void
     {
         $this->cambiarEstado($id, EstadoCobro::Anulado);

@@ -88,7 +88,7 @@ type ResultadoBloque<T> = { readonly datos: T | null; readonly error: string | n
             <app-indicator-card label="Ingresos" [value]="datos.movimientos.ingresos.toString()" detail="En el periodo" icon="↘" />
             <app-indicator-card label="Salidas" [value]="datos.movimientos.salidas.toString()" detail="En el periodo" icon="↗" />
             <app-indicator-card label="Cobros pendientes" [value]="formatearDinero(datos.cobros.pendientes.valor)" [detail]="datos.cobros.pendientes.cantidad + ' cobros'" icon="$" />
-            <app-indicator-card label="Cobros vencidos" [value]="formatearDinero(datos.cobros.vencidos.valor)" [detail]="datos.cobros.vencidos.cantidad + ' cobros'" icon="!" />
+            <app-indicator-card label="Pases vencidos" [value]="formatearDinero(datos.cobros.vencidos.valor)" [detail]="datos.cobros.vencidos.cantidad + ' cobros pagados de días ya cerrados'" icon="◷" />
             <app-indicator-card label="Lecturas manuales" [value]="datos.lecturas_manuales.cantidad.toString()" detail="En el periodo" icon="✎" />
           </div>
         }

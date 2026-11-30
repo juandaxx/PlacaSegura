@@ -26,6 +26,9 @@ if [ "${SEMBRAR_DATOS_DEMO:-true}" = "true" ]; then
     php artisan db:seed --class='Database\Seeders\DatosDemoSeeder' --force --no-interaction
 fi
 
+# Si el sistema estaba apagado a las 06:00, se ponen al dia los pases que vencieron mientras tanto.
+php artisan cobros:vencer --no-interaction
+
 # Los comandos anteriores corren como root; Apache escribe como www-data.
 chown -R www-data:www-data storage bootstrap/cache
 

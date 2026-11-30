@@ -18,13 +18,13 @@ final class CobroRepositoryEnMemoria implements CobroRepository
     /** @var array<int, Cobro> */
     public array $cobros = [];
 
-    public function agregar(int $id, EstadoCobro $estado = EstadoCobro::Pendiente, string $valor = '5000.00'): void
+    public function agregar(int $id, EstadoCobro $estado = EstadoCobro::Pendiente, string $valor = '5000.00', string $diaOperativo = '2026-11-20'): void
     {
         $this->cobros[$id] = new Cobro(
             id: $id,
             sedeId: 1,
             placa: 'ABC123',
-            diaOperativo: new DateTimeImmutable('2026-11-20'),
+            diaOperativo: new DateTimeImmutable($diaOperativo),
             valor: $valor,
             estado: $estado,
             eventoIngresoId: 1,
@@ -40,6 +40,20 @@ final class CobroRepositoryEnMemoria implements CobroRepository
     public function cambiarEstado(int $id, EstadoCobro $estado): void
     {
         $this->cobros[$id] = $this->cobros[$id]->conEstado($estado);
+    }
+
+    public function vencerPagadosAnterioresA(DateTimeImmutable $diaOperativo): int
+    {
+        $vencidos = 0;
+
+        foreach ($this->cobros as $id => $cobro) {
+            if ($cobro->estado === EstadoCobro::Pagado && $cobro->diaOperativo->format('Y-m-d') < $diaOperativo->format('Y-m-d')) {
+                $this->cobros[$id] = $cobro->conEstado(EstadoCobro::Vencido);
+                $vencidos++;
+            }
+        }
+
+        return $vencidos;
     }
 
     public function anular(int $id, Anulacion $anulacion): void

@@ -29,6 +29,12 @@ interface CobroRepository
     public function anular(int $id, Anulacion $anulacion): void;
 
     /**
+     * Pasa a vencido cada cobro pagado de un dia operativo anterior al dado:
+     * su pase ya termino. Devuelve cuantos cambio.
+     */
+    public function vencerPagadosAnterioresA(DateTimeImmutable $diaOperativo): int;
+
+    /**
      * Cobro de la placa en la sede para ese dia operativo (RN-04: hay a lo sumo uno).
      */
     public function buscarDelDia(string $placa, int $sedeId, DateTimeImmutable $diaOperativo): ?Cobro;
