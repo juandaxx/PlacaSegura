@@ -67,6 +67,18 @@ final class CobroRepositoryEnMemoria implements CobroRepository
         return $ultimo;
     }
 
+    public function pendientesDeLaPlaca(string $placa, int $sedeId): array
+    {
+        $pendientes = array_values(array_filter(
+            $this->cobros,
+            fn (Cobro $cobro) => $cobro->placa === $placa && $cobro->sedeId === $sedeId && $cobro->estado === EstadoCobro::Pendiente,
+        ));
+
+        usort($pendientes, fn (Cobro $a, Cobro $b) => [$b->diaOperativo, $b->id] <=> [$a->diaOperativo, $a->id]);
+
+        return $pendientes;
+    }
+
     public function crearSiNoExiste(
         int $sedeId,
         Tarifa $tarifa,

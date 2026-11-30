@@ -9,8 +9,8 @@ use App\Domain\Acceso\Ingreso\ContextoIngreso;
 use App\Domain\Acceso\LecturaPlaca;
 use App\Domain\Acceso\MotivoAcceso;
 use App\Domain\Acceso\PoliticaConfianza;
-use App\Domain\Acceso\PoliticaSalida;
 use App\Domain\Acceso\ResultadoAcceso;
+use App\Domain\Acceso\RevisionSalida;
 use App\Domain\Acceso\TipoEvento;
 use App\Domain\Cobro\Cobro;
 use App\Domain\Cobro\CobroNoCalculable;
@@ -35,7 +35,7 @@ final class ServicioAcceso
         private readonly ClasificadorVehiculo $clasificador,
         private readonly CadenaValidacionIngreso $validacionesIngreso,
         private readonly PoliticaConfianza $politicaConfianza,
-        private readonly PoliticaSalida $politicaSalida,
+        private readonly RevisionSalida $revisionSalida,
         private readonly GeneradorCobro $generadorCobro,
         private readonly EventoAccesoRepository $eventos,
         private readonly CobroRepository $cobros,
@@ -76,7 +76,7 @@ final class ServicioAcceso
     /**
      * Un vehiculo llega al carril de salida.
      *
-     * @throws AccesoRechazado
+     * @throws AccesoRechazado|CobroNoCalculable
      */
     public function registrarSalida(LecturaPlaca $lectura): ResultadoAcceso
     {
@@ -162,15 +162,17 @@ final class ServicioAcceso
     }
 
     /**
-     * F-05 / RN-06: decide la barrera con el ultimo cobro de la placa en la sede.
+     * F-05 / RN-06 / S-05: genera los cobros de los dias que lleva adentro y decide la barrera.
      *
      * @return array{MotivoAcceso, ?Cobro}
+     *
+     * @throws CobroNoCalculable
      */
     private function decidirSalida(string $placa, int $sedeId, DateTimeImmutable $momento): array
     {
-        $cobro = $this->cobros->ultimoDeLaPlaca($placa, $sedeId);
+        $decision = $this->revisionSalida->revisar($placa, $sedeId, $momento);
 
-        return [$this->politicaSalida->decidir($cobro, $momento), $cobro];
+        return [$decision->motivo, $decision->cobro];
     }
 
     private function cobroDelDia(string $placa, int $sedeId, DateTimeImmutable $momento): ?Cobro

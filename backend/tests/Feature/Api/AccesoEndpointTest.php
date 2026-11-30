@@ -386,6 +386,115 @@ class AccesoEndpointTest extends TestCase
             ->assertJsonValidationErrors(['tipo']);
     }
 
+    // S-05: el vehiculo que sigue adentro cuando empieza un dia operativo nuevo
+
+    public function test_s05_escenario_7_pago_la_nocturna_y_sigue_adentro_despues_de_las_seis(): void
+    {
+        // 05:50 del 21 todavia es el dia operativo del 20: cobro nocturno.
+        $this->reloj->fijar('2026-11-21 05:50:00');
+        $nocturno = $this->ingreso('ABC123')->assertJsonPath('cobro.valor', 3000)->json('cobro.id');
+        $this->pagar($nocturno)->assertCreated();
+
+        // A las 09:00 ya es el dia operativo del 21: se genera el cobro diurno del dia nuevo.
+        $this->reloj->fijar('2026-11-21 09:00:00');
+        $diurno = $this->salida('ABC123')
+            ->assertJsonPath('barrera', 'cerrada')
+            ->assertJsonPath('motivo', 'COBRO_PENDIENTE')
+            ->assertJsonPath('cobro.valor', 5000)
+            ->assertJsonPath('cobro.franja', 'diurna')
+            ->assertJsonPath('cobro.estado', 'pendiente')
+            ->json('cobro.id');
+
+        $this->assertNotSame($nocturno, $diurno);
+        $this->assertDatabaseHas('cobros', ['id' => $diurno, 'placa' => 'ABC123', 'dia_operativo' => '2026-11-21', 'valor' => 5000]);
+        $this->assertDatabaseCount('cobros', 2);
+
+        $this->pagar($diurno)->assertCreated();
+        $this->salida('ABC123')
+            ->assertJsonPath('barrera', 'abierta')
+            ->assertJsonPath('motivo', 'PASE_VIGENTE');
+    }
+
+    public function test_s05_varios_dias_adentro_cobra_cada_dia_y_no_sale_con_deuda(): void
+    {
+        $this->ingreso('ABC123'); // 20 de noviembre, 08:00, sin pagar.
+
+        $this->reloj->fijar('2026-11-22 09:00:00');
+        $this->salida('ABC123')->assertJsonPath('motivo', 'COBRO_PENDIENTE');
+
+        $cobros = DB::table('cobros')->where('placa', 'ABC123')->orderBy('dia_operativo')->pluck('id', 'dia_operativo');
+        $this->assertSame(['2026-11-20', '2026-11-21', '2026-11-22'], $cobros->keys()->all());
+
+        // Se informa la deuda mas reciente; pagarla no basta mientras quede otra.
+        foreach (['2026-11-22', '2026-11-21', '2026-11-20'] as $dia) {
+            $this->salida('ABC123')
+                ->assertJsonPath('motivo', 'COBRO_PENDIENTE')
+                ->assertJsonPath('cobro.id', $cobros[$dia]);
+            $this->pagar($cobros[$dia])->assertCreated();
+        }
+
+        $this->salida('ABC123')->assertJsonPath('motivo', 'PASE_VIGENTE');
+        $this->assertDatabaseCount('cobros', 3);
+    }
+
+    public function test_s05_la_consulta_de_estancia_muestra_el_cobro_del_dia_nuevo_una_sola_vez(): void
+    {
+        $this->pagar($this->ingreso('ABC123')->json('cobro.id'))->assertCreated();
+
+        $this->reloj->fijar('2026-11-21 09:00:00');
+        $nuevo = $this->estancia('ABC123')
+            ->assertOk()
+            ->assertJsonPath('salida.motivo', 'COBRO_PENDIENTE')
+            ->assertJsonPath('cobro.dia_operativo', '2026-11-21')
+            ->assertJsonPath('cobro.franja', 'diurna')
+            ->assertJsonPath('cobro.valor', 5000)
+            ->json('cobro.id');
+
+        $this->estancia('ABC123')->assertJsonPath('cobro.id', $nuevo);
+        $this->salida('ABC123')->assertJsonPath('cobro.id', $nuevo);
+        $this->assertDatabaseCount('cobros', 2);
+    }
+
+    public function test_s05_una_moto_que_pasa_la_noche_sale_sin_pagar(): void
+    {
+        $this->ingreso('XYZ12A');
+
+        $this->reloj->fijar('2026-11-21 09:00:00');
+        $this->salida('XYZ12A')
+            ->assertJsonPath('barrera', 'abierta')
+            ->assertJsonPath('motivo', 'OK');
+
+        $this->assertDatabaseHas('cobros', ['placa' => 'XYZ12A', 'dia_operativo' => '2026-11-21', 'valor' => 0]);
+    }
+
+    public function test_s05_antes_de_las_seis_sigue_siendo_el_mismo_dia_y_no_hay_cobro_nuevo(): void
+    {
+        $this->pagar($this->ingreso('ABC123')->json('cobro.id'))->assertCreated();
+
+        $this->reloj->fijar('2026-11-21 05:59:00');
+        $this->salida('ABC123')->assertJsonPath('motivo', 'PASE_VIGENTE');
+
+        $this->assertDatabaseCount('cobros', 1);
+    }
+
+    public function test_s05_sin_tarifa_diurna_responde_409_y_no_registra_la_salida(): void
+    {
+        $this->reloj->fijar('2026-11-20 23:00:00');
+        $this->ingreso('ABC123')->assertJsonPath('cobro.valor', 3000);
+        DB::table('tarifas')
+            ->where('tipo_vehiculo_id', $this->carroId)
+            ->where('franja_id', DB::table('franjas')->where('nombre', 'diurna')->value('id'))
+            ->delete();
+
+        $this->reloj->fijar('2026-11-21 09:00:00');
+        $this->salida('ABC123')
+            ->assertStatus(409)
+            ->assertJsonPath('message', 'No hay tarifa configurada para carro en la franja diurna.');
+        $this->estancia('ABC123')->assertStatus(409);
+
+        $this->assertDatabaseMissing('eventos_acceso', ['placa' => 'ABC123', 'tipo' => 'salida']);
+    }
+
     private function estancia(string $placa): TestResponse
     {
         return $this->getJson('/api/accesos/estancia?'.http_build_query(['placa' => $placa, 'sede_id' => $this->sedeId]));

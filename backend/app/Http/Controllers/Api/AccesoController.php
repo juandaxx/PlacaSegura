@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Application\Services\ServicioAcceso;
 use App\Application\UseCases\ConsultarEstancia;
 use App\Domain\Acceso\AccesoRechazado;
+use App\Domain\Cobro\CobroNoCalculable;
 use App\Http\Controllers\Api\Concerns\RespondeResultadoAcceso;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\ConsultarEstanciaRequest;
@@ -46,6 +47,9 @@ class AccesoController extends Controller
             $estancia = $consultar->ejecutar($request->placa(), $request->sedeId());
         } catch (AccesoRechazado $rechazo) {
             return response()->json(['message' => $rechazo->getMessage()], 404);
+        } catch (CobroNoCalculable $error) {
+            // S-05: lleva adentro desde otro dia y falta la tarifa diurna para cobrar el dia nuevo.
+            return response()->json(['message' => $error->getMessage()], 409);
         }
 
         return (new EstanciaResource($estancia))->response();

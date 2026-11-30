@@ -33,6 +33,14 @@ interface CobroRepository
     public function ultimoDeLaPlaca(string $placa, int $sedeId): ?Cobro;
 
     /**
+     * Cobros pendientes de la placa en la sede, del dia operativo mas reciente
+     * al mas antiguo. RN-06: con cualquiera de ellos por pagar no hay salida.
+     *
+     * @return list<Cobro>
+     */
+    public function pendientesDeLaPlaca(string $placa, int $sedeId): array;
+
+    /**
      * Crea el cobro pendiente con el valor de la tarifa. Si otra lectura ya
      * creo el cobro de ese dia (restriccion unica placa + sede + dia
      * operativo), devuelve ese en lugar de fallar.
