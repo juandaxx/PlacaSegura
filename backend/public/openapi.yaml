@@ -15,25 +15,49 @@ info:
     - Los listados se paginan con `page` y `per_page` (15 por defecto, máximo 100) y responden `data`, `links` y `meta`.
     - Los montos son números (`5000`).
 
-    ## Autenticación
-    El inicio de sesión (F-10) todavía no está integrado, así que por ahora las rutas no piden token.
-    Mientras tanto, las operaciones que registran al operador (pago y validación manual de placa)
-    reciben `usuario_id` en la petición. Cada ruta indica el rol que la usará.
+    ## Autenticación y roles (F-10)
+    1. `POST /auth/login` con el correo y la contraseña devuelve un `token` que vale 12 horas.
+    2. Las demás rutas exigen el encabezado `Authorization: Bearer <token>`. En esta página, pulse
+       **Authorize** y pegue el token (sin la palabra Bearer).
+    3. `POST /auth/logout` invalida el token. Desactivar un usuario o cambiar su contraseña cierra todas
+       sus sesiones.
 
-    ## Códigos de respuesta
-    | Código | Cuándo se usa |
-    |---|---|
-    | 200 | La operación se hizo bien. |
-    | 201 | Se creó un recurso nuevo. |
-    | 404 | El recurso no existe. |
-    | 409 | Conflicto con el estado actual; por ejemplo, pagar un cobro anulado. |
-    | 422 | Los datos no pasan la validación; la respuesta trae `message` y `errors`. |
+    Hay dos roles: **operador** y **administrador**. Cada ruta indica qué roles la pueden usar; si el
+    rol no alcanza, responde 403. Las operaciones que registran a un usuario (pago y validación manual de
+    placa) usan siempre el usuario de la sesión.
+
+    ## Errores
+    Todos los errores responden JSON con un `message` en español, aunque el cliente no envíe
+    `Accept: application/json`. Los de validación (422) traen además `errors`, con los mensajes de cada
+    campo. Cuando el error tiene una causa concreta, el mensaje la dice (por ejemplo,
+    `La sede 9 no existe.`); si no, se usa el mensaje general del código.
+
+    | Código | Cuándo se usa | Mensaje general |
+    |---|---|---|
+    | 200 | La operación se hizo bien. | |
+    | 201 | Se creó un recurso nuevo. | |
+    | 401 | Falta el token, venció o el usuario está inactivo. | `No autenticado.` / `Sesión inválida o vencida.` |
+    | 403 | El rol del usuario no permite la operación. | `No tienes permisos para realizar esta acción.` |
+    | 404 | El recurso o la ruta no existe. | `El recurso solicitado no existe.` |
+    | 405 | El método HTTP no existe para esa ruta. | `El método HTTP no está permitido en esta ruta.` |
+    | 409 | Conflicto con el estado actual; por ejemplo, pagar un cobro anulado. | Siempre explica la causa. |
+    | 422 | Los datos no pasan la validación. | El primer error y `(y N errores más)`. |
+    | 429 | Más de 5 intentos de inicio de sesión por minuto. | `Demasiados intentos. Espera un minuto e intenta de nuevo.` |
+    | 500 | Error inesperado del servidor; no expone detalles internos. | `Ocurrió un error inesperado en el servidor. Intenta de nuevo.` |
 
 servers:
   - url: /api
     description: Este mismo servidor
 
+# Todas las rutas piden token salvo las que declaran security: [] (el inicio de sesión).
+security:
+  - bearerAuth: []
+
 tags:
+  - name: Autenticación
+    description: Inicio y cierre de sesión con token (F-10).
+  - name: Usuarios
+    description: Administración de usuarios y roles (F-10).
   - name: Carril
     description: Ingreso y salida de vehículos por placa (F-01, F-02, F-03, F-05, F-06, F-07).
   - name: Cobros
@@ -47,16 +71,278 @@ tags:
   - name: Configuración
     description: Umbral de confianza del LPR, inicio del día operativo y alerta de capacidad.
   - name: Dashboard
-    description: Indicadores del tablero. Acceso abierto mientras se integra la autenticación.
+    description: Indicadores del tablero para ambos roles; el recaudo solo lo ve el administrador.
 
 paths:
+  /auth/login:
+    post:
+      tags: [Autenticación]
+      operationId: iniciarSesion
+      summary: Iniciar sesión y obtener un token
+      description: |
+        **Rol:** público (no pide token).
+
+        Devuelve un token de acceso que vale 12 horas y los datos del usuario. Un usuario inactivo no
+        puede iniciar sesión. Se permiten 5 intentos por minuto.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credenciales'
+            example:
+              email: admin@placasegura.test
+              password: Cambiar123!
+      responses:
+        '200':
+          description: Sesión iniciada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SesionIniciada'
+        '401':
+          description: El correo o la contraseña no coinciden, o el usuario está inactivo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: Credenciales inválidas o usuario inactivo.
+        '422':
+          description: "Correo con formato inválido y sin contraseña."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El campo correo debe ser un correo electrónico válido. (y 1 error más)"
+                errors:
+                  "email": ["El campo correo debe ser un correo electrónico válido."]
+                  "password": ["El campo contraseña es obligatorio."]
+        '429':
+          $ref: '#/components/responses/DemasiadosIntentos'
+
+  /auth/me:
+    get:
+      tags: [Autenticación]
+      operationId: usuarioActual
+      summary: Ver el usuario de la sesión
+      description: '**Rol:** operador y administrador.'
+      responses:
+        '200':
+          description: El usuario dueño del token.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    $ref: '#/components/schemas/UsuarioSesion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+
+  /auth/logout:
+    post:
+      tags: [Autenticación]
+      operationId: cerrarSesion
+      summary: Cerrar la sesión
+      description: |
+        **Rol:** operador y administrador.
+
+        Invalida el token enviado; las otras sesiones del usuario siguen activas.
+      responses:
+        '200':
+          description: Sesión cerrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: Sesión cerrada.
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+
+  /usuarios:
+    get:
+      tags: [Usuarios]
+      operationId: listarUsuarios
+      summary: Listar usuarios
+      description: |
+        **Rol:** administrador.
+
+        Ordenados por nombre. Nunca incluyen la contraseña.
+      parameters:
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/PorPagina'
+      responses:
+        '200':
+          description: Página de usuarios.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListaUsuarios'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '422':
+          description: "Paginación fuera de rango."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El campo cantidad por página no debe ser mayor que 100."
+                errors:
+                  "per_page": ["El campo cantidad por página no debe ser mayor que 100."]
+    post:
+      tags: [Usuarios]
+      operationId: crearUsuario
+      summary: Crear un usuario
+      description: |
+        **Rol:** administrador.
+
+        El correo se guarda en minúsculas y no se puede repetir. La contraseña se guarda cifrada.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CrearUsuario'
+            example:
+              nombre: Operador Carril 2
+              email: operador2@placasegura.test
+              password: Clave1234
+              rol: operador
+      responses:
+        '201':
+          description: Usuario creado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaUsuario'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '422':
+          description: Datos inválidos o correo ya registrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: El valor del campo correo ya está en uso.
+                errors:
+                  email: [El valor del campo correo ya está en uso.]
+
+  /usuarios/{id}:
+    put:
+      tags: [Usuarios]
+      operationId: modificarUsuario
+      summary: Modificar un usuario
+      description: |
+        **Rol:** administrador.
+
+        Solo cambia los campos enviados. Desactivar al usuario o cambiar su contraseña cierra todas sus
+        sesiones. Un administrador no puede quitarse su propio rol ni desactivarse, y siempre debe quedar
+        al menos un administrador activo (409).
+      parameters:
+        - $ref: '#/components/parameters/IdUsuario'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModificarUsuario'
+            examples:
+              desactivar:
+                summary: Desactivar la cuenta
+                value:
+                  activo: false
+              cambiarRol:
+                summary: Cambiar nombre y rol
+                value:
+                  nombre: Ana Supervisora
+                  rol: administrador
+      responses:
+        '200':
+          description: Usuario con los cambios.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RespuestaUsuario'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+        '404':
+          description: "El usuario no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "El usuario 9999 no existe."
+        '409':
+          description: El administrador intenta quitarse su propia administración, o quedaría sin administradores activos.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                propia:
+                  summary: Se edita a sí mismo
+                  value:
+                    message: No puedes desactivarte ni quitarte el rol de administrador a ti mismo.
+                ultimo:
+                  summary: Último administrador activo
+                  value:
+                    message: Debe quedar al menos un administrador activo.
+        '422':
+          description: "Datos inválidos o correo ya registrado."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El campo correo debe ser un correo electrónico válido. (y 2 errores más)"
+                errors:
+                  "email": ["El campo correo debe ser un correo electrónico válido."]
+                  "password": ["El campo contraseña debe tener al menos 8 caracteres."]
+                  "rol": ["El valor del campo rol no es válido."]
+
+  /operadores:
+    get:
+      tags: [Usuarios]
+      operationId: listarOperadores
+      summary: Listar los operadores activos
+      description: |
+        **Rol:** operador y administrador.
+
+        Solo usuarios activos con rol operador, ordenados por nombre. Responde un arreglo sin `data`.
+      responses:
+        '200':
+          description: Los operadores activos.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Operador'
+              example:
+                - { id: 2, nombre: Operador Carril, rol: operador }
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+
   /accesos/ingreso:
     post:
       tags: [Carril]
       operationId: registrarIngreso
       summary: Registrar el ingreso de un vehículo
       description: |
-        **Rol:** operador.
+        **Rol:** operador y administrador.
 
         Clasifica el vehículo por el formato de la placa y revisa, en este orden, la confianza de la
         lectura, el cupo y el pase vigente. Si la barrera abre, usa el cobro del día operativo o genera
@@ -90,7 +376,7 @@ paths:
                     placa: ABC123
                     tipo_vehiculo: carro
                     lectura_manual: false
-                    cobro: { id: 41, valor: 5000, estado: pendiente }
+                    cobro: { id: 41, valor: 5000, estado: pendiente, franja: diurna, tarifa_tipo_vehiculo: carro }
                 paseVigente:
                   summary: Ya pagó hoy y entra sin cobro nuevo
                   value:
@@ -100,7 +386,7 @@ paths:
                     placa: ABC123
                     tipo_vehiculo: carro
                     lectura_manual: false
-                    cobro: { id: 41, valor: 5000, estado: pagado }
+                    cobro: { id: 41, valor: 5000, estado: pagado, franja: diurna, tarifa_tipo_vehiculo: carro }
                 lecturaManual:
                   summary: Confianza baja; el operador debe validar la placa
                   value:
@@ -121,6 +407,8 @@ paths:
                     tipo_vehiculo: carro
                     lectura_manual: false
                     cobro: null
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '409':
           description: Falta configurar la franja o la tarifa para calcular el cobro. No se registra nada.
           content:
@@ -130,7 +418,25 @@ paths:
               example:
                 message: No hay tarifa configurada para carro en la franja diurna.
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Datos inválidos, carril que no es de entrada de la sede, o placa que no corresponde a ningún tipo de vehículo."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              examples:
+                datosInvalidos:
+                  summary: "Confianza fuera de 0 a 1 o carril que no es de entrada de la sede."
+                  value:
+                    message: "El campo confianza debe estar entre 0 y 1. (y 1 error más)"
+                    errors:
+                      "confianza": ["El campo confianza debe estar entre 0 y 1."]
+                      "carril_id": ["El carril no es de entrada o no pertenece a la sede."]
+                placaNoReconocida:
+                  summary: "La placa no corresponde a ningún tipo de vehículo."
+                  value:
+                    message: "La placa AB1 no corresponde a ningún tipo de vehículo configurado."
+                    errors:
+                      "placa": ["La placa AB1 no corresponde a ningún tipo de vehículo configurado."]
 
   /accesos/salida:
     post:
@@ -138,7 +444,7 @@ paths:
       operationId: registrarSalida
       summary: Registrar la salida de un vehículo
       description: |
-        **Rol:** operador.
+        **Rol:** operador y administrador.
 
         La barrera abre solo si el cobro está pagado o no queda nada por pagar. Se revisa el último
         cobro de la placa en la sede, no solo el del día, para que un vehículo que entró de noche no
@@ -171,7 +477,7 @@ paths:
                     placa: ABC123
                     tipo_vehiculo: carro
                     lectura_manual: false
-                    cobro: { id: 41, valor: 5000, estado: pendiente }
+                    cobro: { id: 41, valor: 5000, estado: pendiente, franja: diurna, tarifa_tipo_vehiculo: carro }
                 pagado:
                   summary: Pagó el cobro del día
                   value:
@@ -181,7 +487,7 @@ paths:
                     placa: ABC123
                     tipo_vehiculo: carro
                     lectura_manual: false
-                    cobro: { id: 41, valor: 5000, estado: pagado }
+                    cobro: { id: 41, valor: 5000, estado: pagado, franja: diurna, tarifa_tipo_vehiculo: carro }
                 motoSinCobro:
                   summary: Moto con tarifa en $0
                   value:
@@ -191,9 +497,19 @@ paths:
                     placa: XYZ12A
                     tipo_vehiculo: moto
                     lectura_manual: false
-                    cobro: { id: 42, valor: 0, estado: pendiente }
+                    cobro: { id: 42, valor: 0, estado: pendiente, franja: diurna, tarifa_tipo_vehiculo: moto }
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "El carril no es de salida de la sede (o datos inválidos)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El carril no es de salida o no pertenece a la sede."
+                errors:
+                  "carril_id": ["El carril no es de salida o no pertenece a la sede."]
 
   /accesos/estancia:
     get:
@@ -201,7 +517,7 @@ paths:
       operationId: consultarEstancia
       summary: Consultar un vehículo antes de su salida
       description: |
-        **Rol:** operador.
+        **Rol:** operador y administrador.
 
         Muestra cuándo entró el vehículo, cuánto lleva, su último cobro en la sede y qué decidiría el
         carril de salida en este momento (`salida`). No registra nada: la salida se registra con
@@ -247,6 +563,8 @@ paths:
                     minutos_dentro: 150
                     cobro: { id: 41, valor: 5000, estado: pagado, franja: diurna, dia_operativo: '2026-11-20', pase_vigente_hasta: '2026-11-21T05:59:59-05:00' }
                     salida: { barrera: abierta, motivo: PASE_VIGENTE }
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '404':
           description: La placa no tiene un ingreso activo en la sede.
           content:
@@ -256,7 +574,15 @@ paths:
               example:
                 message: No hay un ingreso activo de la placa ABC123 en esta sede.
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Falta la sede."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El campo sede es obligatorio."
+                errors:
+                  "sede_id": ["El campo sede es obligatorio."]
 
   /carriles:
     get:
@@ -289,8 +615,18 @@ paths:
               example:
                 - { id: 1, sede_id: 1, nombre: Entrada 1, tipo: entrada }
                 - { id: 2, sede_id: 1, nombre: Salida 1, tipo: salida }
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Tipo de carril inválido o sede inexistente."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El valor del campo tipo no es válido."
+                errors:
+                  "tipo": ["El valor del campo tipo no es válido."]
     post:
       tags: [Carril]
       operationId: crearCarril
@@ -323,12 +659,10 @@ paths:
                 sede_id: 2
                 nombre: Entrada 1
                 tipo: entrada
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '403':
-          description: El usuario no es administrador.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/SinPermiso'
         '422':
           description: Datos inválidos o nombre repetido en la sede.
           content:
@@ -346,10 +680,10 @@ paths:
       operationId: validarPlaca
       summary: Confirmar o corregir la placa de una lectura con confianza baja
       description: |
-        **Rol:** operador.
+        **Rol:** operador y administrador.
 
         Solo para eventos que quedaron en `LECTURA_MANUAL`. Guarda la placa confirmada o corregida,
-        marca el evento como lectura manual con el operador que lo validó y repite el flujo de ingreso
+        marca el evento como lectura manual con el usuario de la sesión y repite el flujo de ingreso
         o de salida con esa placa, sin volver a revisar la confianza.
       parameters:
         - $ref: '#/components/parameters/IdEvento'
@@ -361,7 +695,6 @@ paths:
               $ref: '#/components/schemas/ValidarPlaca'
             example:
               placa: ABC123
-              usuario_id: 2
       responses:
         '200':
           description: El evento validado y la nueva decisión del carril.
@@ -376,9 +709,17 @@ paths:
                 placa: ABC123
                 tipo_vehiculo: carro
                 lectura_manual: true
-                cobro: { id: 43, valor: 5000, estado: pendiente }
+                cobro: { id: 43, valor: 5000, estado: pendiente, franja: diurna, tarifa_tipo_vehiculo: carro }
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '404':
-          $ref: '#/components/responses/NoEncontrado'
+          description: "El evento no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "El evento 9999 no existe."
         '409':
           description: El evento no está pendiente de validación manual, o falta configurar la tarifa.
           content:
@@ -388,7 +729,15 @@ paths:
               example:
                 message: El evento 120 no está pendiente de validación manual.
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Falta la placa o no corresponde a ningún tipo de vehículo."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El campo placa es obligatorio."
+                errors:
+                  "placa": ["El campo placa es obligatorio."]
 
   /eventos:
     get:
@@ -429,8 +778,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ListaEventos'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Fecha con otro formato o tipo inválido."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El campo fecha debe tener el formato Y-m-d. (y 1 error más)"
+                errors:
+                  "fecha": ["El campo fecha debe tener el formato Y-m-d."]
+                  "tipo": ["El valor del campo tipo no es válido."]
 
   /eventos/{id}:
     get:
@@ -447,8 +807,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RespuestaEvento'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '404':
-          $ref: '#/components/responses/NoEncontrado'
+          description: "El evento no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "Evento no encontrado."
 
   /sedes/{id}/cupos:
     get:
@@ -470,8 +838,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CuposSede'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '404':
-          $ref: '#/components/responses/NoEncontrado'
+          description: "La sede no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "La sede 9999 no existe."
     put:
       tags: [Eventos y cupos]
       operationId: definirCupos
@@ -503,10 +879,29 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CuposSede'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '404':
-          $ref: '#/components/responses/NoEncontrado'
+          description: "La sede no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "La sede 9999 no existe."
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Tipo de vehículo inexistente o total inválido."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El valor del campo tipo de vehículo no existe. (y 1 error más)"
+                errors:
+                  "cupos.0.tipo_vehiculo": ["El valor del campo tipo de vehículo no existe."]
+                  "cupos.0.total": ["El campo total de cupos debe ser al menos 0."]
 
   /cobros:
     get:
@@ -545,8 +940,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ListaCobros'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Estado inválido."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El valor del campo estado no es válido."
+                errors:
+                  "estado": ["El valor del campo estado no es válido."]
 
   /cobros/{id}:
     get:
@@ -567,8 +972,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RespuestaCobro'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '404':
-          $ref: '#/components/responses/NoEncontrado'
+          description: "El cobro no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "Cobro no encontrado."
 
   /cobros/{id}/anular:
     patch:
@@ -588,8 +1001,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RespuestaCobro'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '404':
-          $ref: '#/components/responses/NoEncontrado'
+          description: "El cobro no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "El cobro 9999 no existe."
         '409':
           description: El cobro ya está pagado o vencido.
           content:
@@ -605,11 +1028,12 @@ paths:
       operationId: registrarPago
       summary: Registrar el pago en efectivo de un cobro
       description: |
-        **Rol:** operador.
+        **Rol:** operador y administrador.
 
         El pago es idempotente: si llega otra vez la misma `referencia` para el mismo cobro, no se crea
         otro pago y se devuelve el ya registrado con código 200. Deja un pase vigente hasta el fin del
-        día operativo del cobro (05:59:59 del día siguiente).
+        día operativo del cobro (05:59:59 del día siguiente). Queda registrado a nombre del usuario de
+        la sesión.
       parameters:
         - $ref: '#/components/parameters/IdCobro'
       requestBody:
@@ -621,22 +1045,29 @@ paths:
             example:
               medio: efectivo
               referencia: CAJA1-20261120-0007
-              usuario_id: 2
       responses:
-        '201':
-          description: Pago registrado.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PagoRegistrado'
         '200':
           description: La referencia ya estaba registrada para ese cobro; se devuelve el mismo pago.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/PagoRegistrado'
+        '201':
+          description: Pago registrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagoRegistrado'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '404':
-          $ref: '#/components/responses/NoEncontrado'
+          description: "El cobro no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "El cobro 9999 no existe."
         '409':
           description: |
             El cobro está anulado o ya pagado, la referencia ya se usó en otro cobro, o el cobro no tiene
@@ -648,7 +1079,16 @@ paths:
               example:
                 message: El cobro 41 está anulado; solo se puede pagar un cobro pendiente.
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Medio de pago no admitido o sin referencia."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El valor del campo medio de pago no es válido. (y 1 error más)"
+                errors:
+                  "medio": ["El valor del campo medio de pago no es válido."]
+                  "referencia": ["El campo referencia es obligatorio."]
 
   /tipos-vehiculo:
     get:
@@ -671,6 +1111,8 @@ paths:
                 data:
                   - { id: 1, nombre: Carro, patron_placa: '^[A-Z]{3}[0-9]{3}$' }
                   - { id: 2, nombre: Moto, patron_placa: '^[A-Z]{3}[0-9]{2}[A-Z]$' }
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
 
   /tarifas:
     get:
@@ -691,8 +1133,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ListaTarifas'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Paginación fuera de rango."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El campo cantidad por página no debe ser mayor que 100."
+                errors:
+                  "per_page": ["El campo cantidad por página no debe ser mayor que 100."]
     post:
       tags: [Tarifas]
       operationId: crearTarifa
@@ -719,6 +1171,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RespuestaTarifa'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '409':
           description: Ya existe una tarifa para esa sede, tipo de vehículo y franja.
           content:
@@ -757,8 +1213,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RespuestaTarifa'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '404':
-          $ref: '#/components/responses/NoEncontrado'
+          description: "La tarifa no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "La tarifa 9999 no existe."
         '422':
           $ref: '#/components/responses/ErrorTarifa'
 
@@ -779,6 +1245,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ListaFranjas'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
 
   /franjas/{id}:
     put:
@@ -815,8 +1283,18 @@ paths:
                 data:
                   - { id: 1, nombre: diurna, hora_inicio: '07:00', hora_fin: '18:00' }
                   - { id: 2, nombre: nocturna, hora_inicio: '18:00', hora_fin: '07:00' }
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
         '404':
-          $ref: '#/components/responses/NoEncontrado'
+          description: "La franja no existe."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                message: "La franja 9999 no existe."
         '409':
           description: No hay exactamente una franja diurna y una nocturna configuradas.
           content:
@@ -853,6 +1331,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Configuracion'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
     put:
       tags: [Configuración]
       operationId: actualizarConfiguracion
@@ -883,12 +1363,10 @@ paths:
                 umbral_confianza: 0.85
                 hora_inicio_dia_operativo: '06:00'
                 umbral_alerta_capacidad: 90
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '403':
-          description: El usuario no es administrador.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/SinPermiso'
         '422':
           description: Valores fuera de rango o se envió la hora de inicio del día operativo.
           content:
@@ -905,6 +1383,10 @@ paths:
       tags: [Dashboard]
       operationId: sedesDashboard
       summary: Listar las sedes y el día operativo actual
+      description: |
+        **Rol:** operador y administrador.
+
+        Las pantallas lo usan como catálogo de sedes. `hoy_operativo` es el día operativo en curso.
       responses:
         '200':
           description: Sedes disponibles para el tablero.
@@ -912,6 +1394,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SedesDashboard'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
 
   /dashboard/resumen:
     get:
@@ -919,6 +1403,8 @@ paths:
       operationId: resumenDashboard
       summary: Resumen de una sede en un periodo
       description: |
+        **Rol:** operador y administrador. El recaudo solo aparece para el administrador.
+
         Ocupación actual por tipo de vehículo, movimientos, cobros pendientes y vencidos, y lecturas
         manuales del periodo. El periodo es de máximo 31 días operativos; si no se envían `desde` y
         `hasta`, se usa el día operativo actual.
@@ -933,20 +1419,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResumenDashboard'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Periodo con fechas invertidas, de más de 31 días o con otro formato."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "La fecha hasta debe ser igual o posterior a desde."
+                errors:
+                  "hasta": ["La fecha hasta debe ser igual o posterior a desde."]
 
   /dashboard/actividad:
     get:
       tags: [Dashboard]
       operationId: actividadDashboard
       summary: Últimos eventos del carril en una sede
-      description: Eventos de la sede, del más reciente al más antiguo.
+      description: |
+        **Rol:** operador y administrador.
+
+        Eventos de la sede, del más reciente al más antiguo.
       parameters:
         - $ref: '#/components/parameters/SedeObligatoria'
         - name: limite
           in: query
-          description: Cantidad de eventos.
+          description: Cantidad de eventos, de 1 a 50.
           schema:
             type: integer
             minimum: 1
@@ -961,8 +1460,18 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ActividadReciente'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Límite fuera de 1 a 50."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El límite debe estar entre 1 y 50 eventos."
+                errors:
+                  "limite": ["El límite debe estar entre 1 y 50 eventos."]
 
   /dashboard/comparativo-sedes:
     get:
@@ -970,8 +1479,10 @@ paths:
       operationId: comparativoDashboard
       summary: Comparar ocupación y recaudo entre sedes
       description: |
-        Periodo de máximo 31 días operativos; si no se envían `desde` y `hasta`, se usa el día
-        operativo actual.
+        **Rol:** operador y administrador.
+
+        Una fila por sede con su ocupación, recaudo y cobros pendientes. Periodo de máximo 31 días
+        operativos; si no se envían `desde` y `hasta`, se usa el día operativo actual.
       parameters:
         - $ref: '#/components/parameters/Desde'
         - $ref: '#/components/parameters/Hasta'
@@ -984,11 +1495,35 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ComparativoSede'
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
         '422':
-          $ref: '#/components/responses/ErrorValidacion'
+          description: "Periodo de más de 31 días."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "El periodo no puede superar 31 días operativos."
+                errors:
+                  "hasta": ["El periodo no puede superar 31 días operativos."]
 
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token de `POST /auth/login`. Vale 12 horas.
+
   parameters:
+    IdUsuario:
+      name: id
+      in: path
+      required: true
+      description: Id del usuario.
+      schema:
+        type: integer
+        example: 2
     IdEvento:
       name: id
       in: path
@@ -1057,7 +1592,7 @@ components:
     Desde:
       name: desde
       in: query
-      description: Primer día operativo del periodo. Por defecto, el día operativo actual.
+      description: Primer día operativo del periodo (AAAA-MM-DD). Por defecto, el día operativo actual.
       schema:
         type: string
         format: date
@@ -1065,31 +1600,51 @@ components:
     Hasta:
       name: hasta
       in: query
-      description: Último día operativo del periodo, igual o posterior a `desde`.
+      description: |
+        Último día operativo del periodo, igual o posterior a `desde`; máximo 31 días. Por defecto, el
+        día operativo actual.
       schema:
         type: string
         format: date
         example: '2026-11-20'
 
   responses:
-    NoEncontrado:
-      description: El recurso no existe.
+    NoAutenticado:
+      description: Falta el token, venció (12 horas) o el usuario ya no está activo.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            sinToken:
+              summary: No se envió el encabezado Authorization
+              value:
+                message: No autenticado.
+            vencido:
+              summary: Token vencido, cerrado o de un usuario inactivo
+              value:
+                message: Sesión inválida o vencida.
+    SinPermiso:
+      description: El rol del usuario de la sesión no permite esta operación.
       content:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
           example:
-            message: El cobro 9999 no existe.
-    ErrorValidacion:
-      description: Los datos no pasan la validación.
+            message: No tienes permisos para realizar esta acción.
+    DemasiadosIntentos:
+      description: Más de 5 intentos por minuto. El encabezado `Retry-After` indica los segundos de espera.
+      headers:
+        Retry-After:
+          description: Segundos que faltan para poder intentar de nuevo.
+          schema:
+            type: integer
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorValidacion'
+            $ref: '#/components/schemas/Error'
           example:
-            message: The placa field is required.
-            errors:
-              placa: [The placa field is required.]
+            message: Demasiados intentos. Espera un minuto e intenta de nuevo.
     ErrorTarifa:
       description: Los datos no pasan la validación o la tarifa nocturna no es menor que la diurna (RN-02).
       content:
@@ -1107,13 +1662,14 @@ components:
       properties:
         message:
           type: string
+          description: Explicación en español.
 
     ErrorValidacion:
       type: object
       properties:
         message:
           type: string
-          description: Primer error encontrado.
+          description: Primer error encontrado y cuántos más hay.
         errors:
           type: object
           description: Mensajes por cada campo con error.
@@ -1138,8 +1694,8 @@ components:
           minimum: 0
           maximum: 1
           description: |
-            Confianza de la lectura. Si está por debajo del umbral configurado (`umbral_confianza` en la
-            tabla configuracion; 0.80 por defecto), la lectura pasa a validación manual.
+            Confianza de la lectura, de 0 a 1. Si está por debajo del umbral configurado
+            (`umbral_confianza` de `GET /configuracion`; 0.8 por defecto), la lectura pasa a validación manual.
           example: 0.93
         sede_id:
           type: integer
@@ -1160,8 +1716,8 @@ components:
           example: ABC123
         usuario_id:
           type: integer
-          description: Operador que valida. Temporal; obligatorio mientras no exista el inicio de sesión.
-          example: 2
+          deprecated: true
+          description: Se ignora; la validación queda a nombre del usuario de la sesión.
 
     ResultadoAcceso:
       type: object
@@ -1207,6 +1763,150 @@ components:
           example: 5000
         estado:
           $ref: '#/components/schemas/EstadoCobro'
+        franja:
+          $ref: '#/components/schemas/Franja'
+        tarifa_tipo_vehiculo:
+          type: string
+          description: Tipo de vehículo de la tarifa con la que se calculó.
+          example: carro
+
+    Credenciales:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 150
+          example: admin@placasegura.test
+        password:
+          type: string
+          example: Cambiar123!
+
+    UsuarioSesion:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        nombre:
+          type: string
+          example: Administrador de prueba
+        email:
+          type: string
+          example: admin@placasegura.test
+        rol:
+          $ref: '#/components/schemas/Rol'
+
+    SesionIniciada:
+      type: object
+      properties:
+        token:
+          type: string
+          description: 'Se envía en el encabezado `Authorization: Bearer <token>`; vale 12 horas.'
+          example: 7Qx3vY0mN2...
+        user:
+          $ref: '#/components/schemas/UsuarioSesion'
+
+    Rol:
+      type: string
+      enum: [operador, administrador]
+
+    Usuario:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 2
+        nombre:
+          type: string
+          example: Operador Carril 2
+        email:
+          type: string
+          example: operador2@placasegura.test
+        rol:
+          $ref: '#/components/schemas/Rol'
+        activo:
+          type: boolean
+          example: true
+
+    RespuestaUsuario:
+      type: object
+      properties:
+        data:
+          $ref: '#/components/schemas/Usuario'
+
+    ListaUsuarios:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Usuario'
+        links:
+          $ref: '#/components/schemas/EnlacesPaginacion'
+        meta:
+          $ref: '#/components/schemas/MetaPaginacion'
+
+    CrearUsuario:
+      type: object
+      required: [nombre, email, password, rol]
+      properties:
+        nombre:
+          type: string
+          maxLength: 100
+          example: Operador Carril 2
+        email:
+          type: string
+          format: email
+          maxLength: 150
+          description: Se guarda en minúsculas y sin espacios; no se puede repetir.
+          example: operador2@placasegura.test
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          example: Clave1234
+        rol:
+          $ref: '#/components/schemas/Rol'
+        activo:
+          type: boolean
+          default: true
+
+    ModificarUsuario:
+      type: object
+      description: Solo se cambian los campos enviados.
+      properties:
+        nombre:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          maxLength: 150
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          description: Al cambiarla se cierran todas las sesiones del usuario.
+        rol:
+          $ref: '#/components/schemas/Rol'
+        activo:
+          type: boolean
+          description: Al desactivarlo se cierran todas sus sesiones.
+
+    Operador:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 2
+        nombre:
+          type: string
+          example: Operador Carril
+        rol:
+          type: string
+          enum: [operador]
 
     EstadoCobro:
       type: string
@@ -1288,8 +1988,8 @@ components:
           example: CAJA1-20261120-0007
         usuario_id:
           type: integer
-          description: Operador que recibe el pago. Temporal; obligatorio mientras no exista el inicio de sesión.
-          example: 2
+          deprecated: true
+          description: Se ignora; el pago queda a nombre del usuario de la sesión.
 
     PagoRegistrado:
       type: object
@@ -1531,7 +2231,7 @@ components:
               type: integer
             recientes_baja_confianza:
               type: array
-              description: Las 5 lecturas más recientes con confianza por debajo del umbral.
+              description: Las 5 lecturas más recientes con confianza por debajo del umbral configurado.
               items:
                 type: object
                 properties:
@@ -1539,12 +2239,14 @@ components:
                     type: string
                   confianza:
                     type: number
+                    description: De 0 a 1.
+                    example: 0.62
                   fecha_hora:
                     type: string
                     example: '2026-11-20 08:15:00'
         recaudo:
           type: object
-          description: Solo para el administrador. Mientras no exista el inicio de sesión, siempre aparece.
+          description: Solo aparece si el usuario de la sesión es administrador.
           properties:
             total:
               type: number
@@ -1558,8 +2260,8 @@ components:
               type: string
               format: date
         umbral_alerta_capacidad:
-          type: number
-          description: Porcentaje de ocupación a partir del cual se alerta.
+          type: integer
+          description: Porcentaje de ocupación a partir del cual se alerta (de GET /configuracion).
           example: 90
 
     ActividadReciente:

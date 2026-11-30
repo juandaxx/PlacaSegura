@@ -23,6 +23,8 @@
                 docExpansion: 'list',
                 defaultModelsExpandDepth: 0,
                 displayRequestDuration: true,
+                // Conserva el token de "Authorize" al recargar la página.
+                persistAuthorization: true,
             });
         });
     </script>

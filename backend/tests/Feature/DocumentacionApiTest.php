@@ -52,6 +52,37 @@ class DocumentacionApiTest extends TestCase
         );
     }
 
+    public function test_documenta_el_401_de_las_rutas_con_token_y_el_403_de_las_de_administrador(): void
+    {
+        $especificacion = $this->especificacion();
+        $this->assertSame([['bearerAuth' => []]], $especificacion['security']);
+
+        foreach (Route::getRoutes()->getRoutes() as $ruta) {
+            if (! str_starts_with($ruta->uri(), 'api/')) {
+                continue;
+            }
+
+            $middleware = $ruta->gatherMiddleware();
+            $operaciones = $this->operacionesDe($especificacion, $ruta->uri());
+
+            foreach (array_diff($ruta->methods(), ['HEAD']) as $metodo) {
+                $operacion = $operaciones[strtolower($metodo)];
+                $respuestas = array_keys($operacion['responses']);
+                $nombre = "{$metodo} /{$ruta->uri()}";
+
+                if (in_array('auth.token', $middleware, true)) {
+                    $this->assertContains('401', array_map('strval', $respuestas), "{$nombre} debe documentar 401.");
+                } else {
+                    $this->assertSame([], $operacion['security'] ?? null, "{$nombre} es pública: debe declarar security: [].");
+                }
+
+                if (in_array('role:administrador', $middleware, true)) {
+                    $this->assertContains('403', array_map('strval', $respuestas), "{$nombre} es de administrador: debe documentar 403.");
+                }
+            }
+        }
+    }
+
     public function test_todas_las_referencias_de_la_especificacion_existen(): void
     {
         $especificacion = $this->especificacion();
@@ -95,6 +126,23 @@ class DocumentacionApiTest extends TestCase
         }
 
         return $referencias;
+    }
+
+    /**
+     * Operaciones del path de la especificacion que corresponde a la URI de Laravel (api/...).
+     *
+     * @param  array<string, mixed>  $especificacion
+     * @return array<string, array<string, mixed>>
+     */
+    private function operacionesDe(array $especificacion, string $uri): array
+    {
+        foreach ($especificacion['paths'] as $ruta => $operaciones) {
+            if ($this->normalizar('/api'.$ruta) === $this->normalizar('/'.$uri)) {
+                return $operaciones;
+            }
+        }
+
+        $this->fail("La ruta /{$uri} no está documentada.");
     }
 
     /**
