@@ -5,6 +5,7 @@ import { mensajeDeError } from '../../../core/api/api-errors';
 import { AUTH_SERVICE, EXIT_SERVICE, ExitResult, ExitSession, LaneOption, LaneSite } from '../../../core/api/parking.services';
 import { Usuario } from '../../../core/models/parking.models';
 import { isValidColombianPlate } from '../../../core/models/plate.validator';
+import { PlateRead } from '../../../shared/services/plate-ocr.service';
 import { CameraPanelComponent, DetectionBox } from '../../../shared/components/camera-panel.component';
 import { InfoRowComponent } from '../../../shared/components/info-row.component';
 import { PlateBadgeComponent } from '../../../shared/components/plate-badge.component';
@@ -31,11 +32,11 @@ interface Aviso { readonly kind: StatusKind; readonly title: string; readonly de
         <div class="rounded-card border border-line bg-surface p-6 text-muted" role="status">Cargando sedes y carriles…</div>
       } @else {
         <section class="grid items-start gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.85fr)]" aria-label="Operación de salida">
-          <app-camera-panel [lane]="carrilSeleccionado()?.nombre ?? 'Carril de salida'" [site]="sedeSeleccionada()?.nombre ?? 'Sede'" [bbox]="recuadroPlaca" />
+          <app-camera-panel [lane]="carrilSeleccionado()?.nombre ?? 'Carril de salida'" [site]="sedeSeleccionada()?.nombre ?? 'Sede'" [bbox]="recuadroPlaca" (plateRead)="aplicarLectura($event)" />
 
           <article class="rounded-card border border-line bg-surface p-5 shadow-card sm:p-6">
             <h2 class="font-heading text-lg font-semibold text-ink">Validar salida</h2>
-            <p class="mt-1 text-sm text-muted">La cámara muestra video en vivo. La placa y el nivel de confianza son datos de ejemplo; verifica la placa antes de procesar la salida.</p>
+            <p class="mt-1 text-sm text-muted">Centra la placa dentro del recuadro verde y pulsa «Leer placa». La imagen se procesa localmente; revisa el texto reconocido antes de consultar.</p>
             <form class="mt-5 space-y-4" (submit)="$event.preventDefault(); consultarSalida()">
               <label class="block text-sm font-medium text-ink">Sede
                 <select class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2" [value]="sedeId()" (change)="cambiarSede($event)" required>
@@ -52,9 +53,7 @@ interface Aviso { readonly kind: StatusKind; readonly title: string; readonly de
                 <input id="placa-salida" class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 uppercase" [value]="placa()" (input)="placa.set($any($event.target).value.toUpperCase())" placeholder="ABC123 o ABC12D" maxlength="6" autocomplete="off" required />
               </label>
               @if (placa() && !placaValida()) { <p class="text-sm text-red-700">Formato inválido. Usa AAA123 para carro o AAA12A para moto.</p> }
-              <label class="block text-sm font-medium text-ink">Confianza de la lectura: {{ (confianza() * 100) | number:'1.0-0' }}%
-                <input class="mt-2 w-full accent-primary" type="range" min="0" max="1" step="0.01" [value]="confianza()" (input)="confianza.set(+$any($event.target).value)" />
-              </label>
+              @if (lecturaHecha()) { <p class="text-sm text-muted">Confianza OCR: {{ (confianza() * 100) | number:'1.0-0' }}%. La placa sigue siendo editable.</p> }
               <button class="w-full rounded-lg bg-primary px-4 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50" type="submit" [disabled]="consultando() || !placaValida() || !sedeId()">
                 {{ consultando() ? 'Consultando…' : 'Consultar vehículo' }}
               </button>
@@ -132,7 +131,8 @@ export class SalidaComponent implements OnInit {
   protected readonly operador = signal<Usuario | null>(null);
   protected readonly placa = signal('');
   protected readonly placaManual = signal('');
-  protected readonly confianza = signal(0.98);
+  protected readonly confianza = signal(0);
+  protected readonly lecturaHecha = signal(false);
   protected readonly sesion = signal<ExitSession | null>(null);
   protected readonly resultado = signal<ExitResult | null>(null);
   protected readonly requiereManual = signal(false);
@@ -158,6 +158,13 @@ export class SalidaComponent implements OnInit {
   protected carrilSeleccionado(): LaneOption | undefined { return this.carriles().find(lane => lane.id === this.carrilId()); }
   protected placaValida(): boolean { return isValidColombianPlate(this.placa()); }
   protected placaManualValida(): boolean { return isValidColombianPlate(this.placaManual()); }
+
+  protected aplicarLectura(read: PlateRead): void {
+    this.placa.set(read.placa);
+    this.confianza.set(read.confianza);
+    this.lecturaHecha.set(true);
+    this.limpiarConsulta();
+  }
 
   /** La salida terminó: la barrera abrió en el último intento. */
   protected salidaRegistrada(): ExitResult | null {

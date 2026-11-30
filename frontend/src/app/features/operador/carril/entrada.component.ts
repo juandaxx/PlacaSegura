@@ -9,6 +9,7 @@ import { InfoRowComponent } from '../../../shared/components/info-row.component'
 import { PlateBadgeComponent } from '../../../shared/components/plate-badge.component';
 import { StatusBannerComponent } from '../../../shared/components/status-banner.component';
 import { isValidColombianPlate } from '../../../core/models/plate.validator';
+import { PlateRead } from '../../../shared/services/plate-ocr.service';
 
 @Component({
   selector: 'app-entrada',
@@ -18,7 +19,7 @@ import { isValidColombianPlate } from '../../../core/models/plate.validator';
       <header>
         <p class="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Operación</p>
         <h1 class="mt-1 font-heading text-2xl font-semibold tracking-tight text-ink sm:text-3xl">Carril de entrada</h1>
-        <p class="mt-2 text-sm text-muted">Lectura de placa simulada y validación de ingreso en el sistema.</p>
+        <p class="mt-2 text-sm text-muted">Lee la placa desde la cámara y confirma el resultado antes de registrar el ingreso.</p>
       </header>
 
       @if (error()) {
@@ -29,11 +30,11 @@ import { isValidColombianPlate } from '../../../core/models/plate.validator';
         <div class="rounded-card border border-line bg-surface p-6 text-muted" role="status">Cargando sedes y carriles…</div>
       } @else {
         <section class="grid items-start gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.85fr)]" aria-label="Operación de ingreso">
-          <app-camera-panel [lane]="carrilSeleccionado()?.nombre ?? 'Carril de entrada'" [site]="sedeSeleccionada()?.nombre ?? 'Sede'" [bbox]="recuadroPlaca" />
+          <app-camera-panel [lane]="carrilSeleccionado()?.nombre ?? 'Carril de entrada'" [site]="sedeSeleccionada()?.nombre ?? 'Sede'" [bbox]="recuadroPlaca" (plateRead)="aplicarLectura($event)" />
 
           <article class="rounded-card border border-line bg-surface p-5 shadow-card sm:p-6">
             <h2 class="font-heading text-lg font-semibold text-ink">Registrar lectura</h2>
-            <p class="mt-1 text-sm text-muted">La cámara muestra video en vivo. La placa y el nivel de confianza son datos de ejemplo; verifica la placa antes de procesar el ingreso.</p>
+            <p class="mt-1 text-sm text-muted">Centra la placa dentro del recuadro verde y pulsa «Leer placa». La imagen se procesa localmente; revisa el texto reconocido antes de continuar.</p>
             <form class="mt-5 space-y-4" (submit)="$event.preventDefault(); registrarIngreso()">
               <label class="block text-sm font-medium text-ink">Sede
                 <select class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2" [value]="sedeId()" (change)="cambiarSede($event)" required>
@@ -48,9 +49,7 @@ import { isValidColombianPlate } from '../../../core/models/plate.validator';
               <label class="block text-sm font-medium text-ink">Placa
                 <input class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 uppercase" [value]="placa()" (input)="placa.set($any($event.target).value.toUpperCase())" placeholder="ABC123 o ABC12D" maxlength="6" autocomplete="off" required />
               </label>
-              <label class="block text-sm font-medium text-ink">Confianza: {{ (confianza() * 100) | number:'1.0-0' }}%
-                <input class="mt-2 w-full accent-primary" type="range" min="0" max="1" step="0.01" [value]="confianza()" (input)="confianza.set(+$any($event.target).value)" />
-              </label>
+              @if (lecturaHecha()) { <p class="text-sm text-muted">Confianza OCR: {{ (confianza() * 100) | number:'1.0-0' }}%. La placa sigue siendo editable.</p> }
               <button class="w-full rounded-lg bg-primary px-4 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50" type="submit" [disabled]="procesando() || !carriles().length || !isValidPlate()">
                 {{ procesando() ? 'Procesando…' : 'Procesar ingreso' }}
               </button>
@@ -111,9 +110,10 @@ export class EntradaComponent implements OnInit {
   protected readonly operador = signal<Usuario | null>(null);
   protected readonly sedeId = signal(0);
   protected readonly carrilId = signal(0);
-  protected readonly placa = signal('ABC123');
+  protected readonly placa = signal('');
   protected readonly placaManual = signal('');
-  protected readonly confianza = signal(0.98);
+  protected readonly confianza = signal(0);
+  protected readonly lecturaHecha = signal(false);
   protected readonly resultado = signal<EntryResult | null>(null);
   protected readonly cargandoCatalogo = signal(true);
   protected readonly procesando = signal(false);
@@ -137,6 +137,12 @@ export class EntradaComponent implements OnInit {
   protected carrilSeleccionado(): LaneOption | undefined { return this.carriles().find(lane => lane.id === this.carrilId()); }
   protected isValidPlate(): boolean { return isValidColombianPlate(this.placa()); }
   protected isValidManualPlate(): boolean { return isValidColombianPlate(this.placaManual()); }
+
+  protected aplicarLectura(read: PlateRead): void {
+    this.placa.set(read.placa);
+    this.confianza.set(read.confianza);
+    this.lecturaHecha.set(true);
+  }
 
   protected cambiarSede(event: Event): void {
     const id = Number((event.target as HTMLSelectElement).value);
