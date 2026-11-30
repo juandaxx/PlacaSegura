@@ -1,0 +1,2 @@
+# Los scripts que corren dentro de los contenedores (Linux) deben conservar LF aunque se clonen en Windows.
+*.sh text eol=lf

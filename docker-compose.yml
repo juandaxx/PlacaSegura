@@ -1,0 +1,70 @@
+# PlacaSegura completo con un solo comando:  docker compose up --build
+# Aplicacion: http://localhost:8080   (API en /api, Swagger en /docs)
+# Los valores por defecto se cambian con un archivo .env en esta carpeta (ver .env.example).
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-placasegura}
+      POSTGRES_USER: ${DB_USERNAME:-placasegura}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-placasegura}
+      TZ: America/Bogota
+    volumes:
+      # PostgreSQL 18 guarda los datos dentro de /var/lib/postgresql/18.
+      - datos_postgres:/var/lib/postgresql
+    ports:
+      # Para conectarse con pgAdmin desde el equipo (5433 para no chocar con un PostgreSQL local).
+      - "${DB_PUERTO_HOST:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      APP_NAME: PlacaSegura
+      APP_ENV: production
+      APP_DEBUG: "false"
+      # Vacia: se genera una al arrancar. Para produccion, definala en el .env.
+      APP_KEY: ${APP_KEY:-}
+      APP_URL: http://localhost:${PUERTO:-8080}
+      APP_TIMEZONE: America/Bogota
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: info
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_DATABASE: ${DB_DATABASE:-placasegura}
+      DB_USERNAME: ${DB_USERNAME:-placasegura}
+      DB_PASSWORD: ${DB_PASSWORD:-placasegura}
+      SESSION_DRIVER: file
+      CACHE_STORE: file
+      QUEUE_CONNECTION: sync
+      FRONTEND_URL: http://localhost:${PUERTO:-8080}
+      # El backend solo se alcanza a traves de Nginx (frontend): se acepta su X-Forwarded-For.
+      TRUSTED_PROXIES: "*"
+      SEMBRAR_DATOS_DEMO: ${SEMBRAR_DATOS_DEMO:-true}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@placasegura.test}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Cambiar123!}
+      SEED_OPERADOR_EMAIL: ${SEED_OPERADOR_EMAIL:-operador@placasegura.test}
+      SEED_OPERADOR_PASSWORD: ${SEED_OPERADOR_PASSWORD:-Operador123!}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "${PUERTO:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  datos_postgres:

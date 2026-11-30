@@ -38,6 +38,7 @@ use App\Infrastructure\Repositories\EloquentPagoRepository;
 use App\Infrastructure\Repositories\EloquentTarifaRepository;
 use App\Infrastructure\Repositories\EloquentTipoVehiculoRepository;
 use App\Infrastructure\Repositories\EloquentUsuarioRepository;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -78,6 +79,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Detras de un proxy (Nginx en Docker) la IP real del cliente llega en X-Forwarded-For;
+        // la usa, por ejemplo, el limite de intentos del inicio de sesion.
+        $proxies = config('placasegura.proxies_confiables');
+        if (is_string($proxies) && trim($proxies) !== '') {
+            TrustProxies::at(trim($proxies) === '*' ? '*' : array_map('trim', explode(',', $proxies)));
+        }
     }
 }
