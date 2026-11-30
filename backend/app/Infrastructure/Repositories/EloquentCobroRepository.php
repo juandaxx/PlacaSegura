@@ -2,6 +2,7 @@
 
 namespace App\Infrastructure\Repositories;
 
+use App\Domain\Cobro\Anulacion;
 use App\Domain\Cobro\Cobro;
 use App\Domain\Cobro\EstadoCobro;
 use App\Domain\Cobro\FiltroCobros;
@@ -9,6 +10,7 @@ use App\Domain\Comun\Pagina;
 use App\Domain\Contracts\CobroRepository;
 use App\Domain\Contracts\ConsultaCobros;
 use App\Domain\Tarifa\Tarifa;
+use App\Models\AnulacionCobro as AnulacionCobroModelo;
 use App\Models\Cobro as CobroModelo;
 use DateTimeImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -22,7 +24,7 @@ use LogicException;
  */
 final class EloquentCobroRepository implements CobroRepository, ConsultaCobros
 {
-    private const RELACIONES = ['tarifa.franja', 'tarifa.tipoVehiculo'];
+    private const RELACIONES = ['tarifa.franja', 'tarifa.tipoVehiculo', 'anulacion.usuario'];
 
     public function buscarPorId(int $id): ?Cobro
     {
@@ -57,6 +59,18 @@ final class EloquentCobroRepository implements CobroRepository, ConsultaCobros
     public function cambiarEstado(int $id, EstadoCobro $estado): void
     {
         CobroModelo::whereKey($id)->update(['estado' => $estado->value]);
+    }
+
+    public function anular(int $id, Anulacion $anulacion): void
+    {
+        $this->cambiarEstado($id, EstadoCobro::Anulado);
+
+        AnulacionCobroModelo::query()->create([
+            'cobro_id' => $id,
+            'usuario_id' => $anulacion->usuarioId,
+            'motivo' => $anulacion->motivo,
+            'fecha_hora' => $anulacion->fechaHora,
+        ]);
     }
 
     public function buscarDelDia(string $placa, int $sedeId, DateTimeImmutable $diaOperativo): ?Cobro
@@ -135,6 +149,12 @@ final class EloquentCobroRepository implements CobroRepository, ConsultaCobros
             estado: EstadoCobro::from($modelo->estado),
             eventoIngresoId: (int) $modelo->evento_ingreso_id,
             tarifa: TarifaMapeo::aEntidad($modelo->tarifa),
+            anulacion: $modelo->anulacion === null ? null : new Anulacion(
+                usuarioId: (int) $modelo->anulacion->usuario_id,
+                motivo: $modelo->anulacion->motivo,
+                fechaHora: $modelo->anulacion->fecha_hora->toDateTimeImmutable(),
+                usuarioNombre: $modelo->anulacion->usuario?->nombre,
+            ),
         );
     }
 }

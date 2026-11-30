@@ -24,18 +24,20 @@ describe('Servicios HTTP de cobros', () => {
 
   afterEach(() => http.verify());
 
-  it('al anular devuelve el cobro con el mismo formato de la tabla', () => {
+  it('al anular envía el motivo y devuelve el cobro con su registro de anulación', () => {
     const service = TestBed.runInInjectionContext(() => new HttpEventsAndChargesService());
     let resultado: ChargeLogEntry | undefined;
+    const anulacion = { motivo: 'Cortesía de gerencia', fecha_hora: '2026-11-29T10:30:00-05:00', usuario: { id: 1, nombre: 'Administrador de prueba' } };
 
-    service.cancelCharge(9).subscribe(cobro => resultado = cobro);
+    service.cancelCharge(9, '  Cortesía de gerencia  ').subscribe(cobro => resultado = cobro);
     const anular = http.expectOne(request => request.url.endsWith('/cobros/9/anular'));
     expect(anular.request.method).toBe('PATCH');
-    anular.flush({ data: { ...COBRO_API, estado: 'anulado' } });
+    expect(anular.request.body).toEqual({ motivo: 'Cortesía de gerencia' });
+    anular.flush({ data: { ...COBRO_API, estado: 'anulado', anulacion } });
     http.expectOne(request => request.url.endsWith('/dashboard/sedes')).flush(SEDES);
 
     expect(resultado).toMatchObject({
-      id: 9, estado: 'anulado', diaOperativo: '2026-11-29', tarifaAplicada: 'diurna', tipoVehiculo: 'carro', sede: 'Sede norte',
+      id: 9, estado: 'anulado', diaOperativo: '2026-11-29', tarifaAplicada: 'diurna', tipoVehiculo: 'carro', sede: 'Sede norte', anulacion,
     });
   });
 

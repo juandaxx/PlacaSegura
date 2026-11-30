@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\Application;
 
+use App\Domain\Cobro\Anulacion;
 use App\Domain\Cobro\Cobro;
 use App\Domain\Cobro\EstadoCobro;
 use App\Domain\Contracts\CobroRepository;
@@ -39,6 +40,11 @@ final class CobroRepositoryEnMemoria implements CobroRepository
     public function cambiarEstado(int $id, EstadoCobro $estado): void
     {
         $this->cobros[$id] = $this->cobros[$id]->conEstado($estado);
+    }
+
+    public function anular(int $id, Anulacion $anulacion): void
+    {
+        $this->cobros[$id] = $this->cobros[$id]->anuladoCon($anulacion);
     }
 
     public function buscarDelDia(string $placa, int $sedeId, DateTimeImmutable $diaOperativo): ?Cobro

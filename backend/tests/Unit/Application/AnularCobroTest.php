@@ -8,9 +8,12 @@ use App\Domain\Cobro\EstadoCobro;
 use Closure;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Dobles\RelojFijo;
 
 class AnularCobroTest extends TestCase
 {
+    private const ADMINISTRADOR_ID = 7;
+
     private CobroRepositoryEnMemoria $repositorio;
 
     private AnularCobro $anularCobro;
@@ -20,24 +23,42 @@ class AnularCobroTest extends TestCase
         parent::setUp();
 
         $this->repositorio = new CobroRepositoryEnMemoria;
-        $this->anularCobro = new AnularCobro($this->repositorio, new TransaccionInmediata);
+        $this->anularCobro = new AnularCobro($this->repositorio, new TransaccionInmediata, new RelojFijo('2026-11-20 10:30:00'));
     }
 
-    public function test_anula_un_cobro_pendiente(): void
+    public function test_anula_un_cobro_pendiente_y_registra_quien_cuando_y_por_que(): void
     {
         $this->repositorio->agregar(1);
 
-        $cobro = $this->anularCobro->ejecutar(1);
+        $cobro = $this->anularCobro->ejecutar(1, self::ADMINISTRADOR_ID, '  Cortesía autorizada por gerencia  ');
 
         $this->assertSame(EstadoCobro::Anulado, $cobro->estado);
         $this->assertSame(EstadoCobro::Anulado, $this->repositorio->cobros[1]->estado);
+        $this->assertSame(self::ADMINISTRADOR_ID, $cobro->anulacion->usuarioId);
+        $this->assertSame('Cortesía autorizada por gerencia', $cobro->anulacion->motivo);
+        $this->assertSame('2026-11-20 10:30:00', $cobro->anulacion->fechaHora->format('Y-m-d H:i:s'));
     }
 
-    public function test_anular_un_cobro_ya_anulado_lo_devuelve_sin_error(): void
+    public function test_anular_un_cobro_ya_anulado_lo_devuelve_y_conserva_el_motivo_original(): void
     {
-        $this->repositorio->agregar(1, EstadoCobro::Anulado);
+        $this->repositorio->agregar(1);
+        $this->anularCobro->ejecutar(1, self::ADMINISTRADOR_ID, 'Error de lectura de la placa');
 
-        $this->assertSame(EstadoCobro::Anulado, $this->anularCobro->ejecutar(1)->estado);
+        $cobro = $this->anularCobro->ejecutar(1, 99, 'Otro motivo distinto');
+
+        $this->assertSame(EstadoCobro::Anulado, $cobro->estado);
+        $this->assertSame('Error de lectura de la placa', $cobro->anulacion->motivo);
+        $this->assertSame(self::ADMINISTRADOR_ID, $cobro->anulacion->usuarioId);
+    }
+
+    #[DataProvider('motivosInvalidos')]
+    public function test_el_motivo_es_obligatorio(string $motivo): void
+    {
+        $this->repositorio->agregar(1);
+
+        $this->assertRechazo(AnulacionRechazada::SIN_MOTIVO, fn () => $this->anularCobro->ejecutar(1, self::ADMINISTRADOR_ID, $motivo));
+        $this->assertSame(EstadoCobro::Pendiente, $this->repositorio->cobros[1]->estado);
+        $this->assertNull($this->repositorio->cobros[1]->anulacion);
     }
 
     #[DataProvider('estadosQueNoSeAnulan')]
@@ -45,13 +66,26 @@ class AnularCobroTest extends TestCase
     {
         $this->repositorio->agregar(1, $estado);
 
-        $this->assertRechazo(AnulacionRechazada::COBRO_NO_PENDIENTE, fn () => $this->anularCobro->ejecutar(1));
+        $this->assertRechazo(AnulacionRechazada::COBRO_NO_PENDIENTE, fn () => $this->anularCobro->ejecutar(1, self::ADMINISTRADOR_ID, 'Cortesía de gerencia'));
         $this->assertSame($estado, $this->repositorio->cobros[1]->estado);
     }
 
     public function test_rechaza_un_cobro_que_no_existe(): void
     {
-        $this->assertRechazo(AnulacionRechazada::COBRO_NO_ENCONTRADO, fn () => $this->anularCobro->ejecutar(99));
+        $this->assertRechazo(AnulacionRechazada::COBRO_NO_ENCONTRADO, fn () => $this->anularCobro->ejecutar(99, self::ADMINISTRADOR_ID, 'Cortesía de gerencia'));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function motivosInvalidos(): array
+    {
+        return [
+            'vacio' => [''],
+            'solo espacios' => ['     '],
+            'muy corto' => ['ok'],
+            'muy largo' => [str_repeat('x', 256)],
+        ];
     }
 
     /**
