@@ -2,6 +2,7 @@
 
 namespace App\Domain\Contracts;
 
+use App\Domain\Cobro\Anulacion;
 use App\Domain\Cobro\Cobro;
 use App\Domain\Cobro\EstadoCobro;
 use App\Domain\Tarifa\Tarifa;
@@ -21,6 +22,11 @@ interface CobroRepository
     public function obtenerParaActualizar(int $id): ?Cobro;
 
     public function cambiarEstado(int $id, EstadoCobro $estado): void;
+
+    /**
+     * Pasa el cobro a anulado y guarda el registro de auditoria (quien, cuando y por que).
+     */
+    public function anular(int $id, Anulacion $anulacion): void;
 
     /**
      * Cobro de la placa en la sede para ese dia operativo (RN-04: hay a lo sumo uno).

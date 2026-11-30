@@ -2,13 +2,22 @@
 
 namespace Tests\Feature\Api;
 
+use App\Domain\Contracts\Reloj;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
+use Tests\Concerns\IniciaSesion;
+use Tests\Dobles\RelojFijo;
 use Tests\TestCase;
 
 class CobroEndpointTest extends TestCase
 {
+    use IniciaSesion;
     use RefreshDatabase;
+
+    private const MOTIVO = 'Cortesía autorizada por la gerencia';
+
+    private int $administradorId;
 
     private int $sedeId;
 
@@ -29,6 +38,10 @@ class CobroEndpointTest extends TestCase
             'sede_id' => $this->sedeId, 'tipo_vehiculo_id' => $this->carroId, 'franja_id' => $diurnaId, 'valor' => 5000,
         ]);
         $this->carrilId = DB::table('carriles')->insertGetId(['sede_id' => $this->sedeId, 'nombre' => 'Entrada 1', 'tipo' => 'entrada']);
+
+        $this->app->instance(Reloj::class, new RelojFijo('2026-11-20 10:30:00'));
+        // Consultar es de ambos roles; anular, del administrador.
+        $this->administradorId = $this->iniciarSesionComo('administrador');
     }
 
     public function test_lista_los_cobros_paginados_del_mas_reciente_al_mas_antiguo(): void
@@ -98,38 +111,94 @@ class CobroEndpointTest extends TestCase
         $this->getJson('/api/cobros/9999')->assertNotFound();
     }
 
-    public function test_anula_un_cobro_pendiente(): void
+    public function test_anula_un_cobro_pendiente_y_registra_quien_cuando_y_por_que(): void
+    {
+        $id = $this->crearCobro('ABC123', '2026-11-20');
+
+        $this->anular($id, '  '.self::MOTIVO.'  ')
+            ->assertOk()
+            ->assertJsonPath('data.id', $id)
+            ->assertJsonPath('data.estado', 'anulado')
+            ->assertJsonPath('data.anulacion.motivo', self::MOTIVO)
+            ->assertJsonPath('data.anulacion.fecha_hora', '2026-11-20T10:30:00-05:00')
+            ->assertJsonPath('data.anulacion.usuario.id', $this->administradorId)
+            ->assertJsonPath('data.anulacion.usuario.nombre', 'Administrador de prueba');
+
+        $this->assertDatabaseHas('cobros', ['id' => $id, 'estado' => 'anulado']);
+        $this->assertDatabaseHas('anulaciones_cobro', ['cobro_id' => $id, 'usuario_id' => $this->administradorId, 'motivo' => self::MOTIVO]);
+    }
+
+    public function test_la_anulacion_se_ve_al_consultar_y_listar_los_cobros(): void
+    {
+        $anulado = $this->crearCobro('ABC123', '2026-11-20');
+        $pendiente = $this->crearCobro('XYZ987', '2026-11-20');
+        $this->anular($anulado)->assertOk();
+
+        $this->getJson("/api/cobros/{$anulado}")->assertJsonPath('data.anulacion.motivo', self::MOTIVO);
+        $this->getJson("/api/cobros/{$pendiente}")->assertJsonPath('data.anulacion', null);
+        $this->getJson('/api/cobros?estado=anulado')
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.anulacion.usuario.id', $this->administradorId);
+    }
+
+    public function test_el_motivo_es_obligatorio(): void
     {
         $id = $this->crearCobro('ABC123', '2026-11-20');
 
         $this->patchJson("/api/cobros/{$id}/anular")
-            ->assertOk()
-            ->assertJsonPath('data.id', $id)
-            ->assertJsonPath('data.estado', 'anulado');
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['motivo' => 'Indica el motivo de la anulación.']);
+        $this->anular($id, 'ok')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['motivo' => 'El motivo de la anulación debe tener entre 5 y 255 caracteres.']);
+        $this->anular($id, '      ')->assertUnprocessable()->assertJsonValidationErrors(['motivo']);
 
-        $this->assertDatabaseHas('cobros', ['id' => $id, 'estado' => 'anulado']);
+        $this->assertDatabaseHas('cobros', ['id' => $id, 'estado' => 'pendiente']);
+        $this->assertDatabaseCount('anulaciones_cobro', 0);
     }
 
-    public function test_anular_dos_veces_el_mismo_cobro_no_falla(): void
+    public function test_anular_dos_veces_el_mismo_cobro_no_falla_y_conserva_el_primer_motivo(): void
     {
         $id = $this->crearCobro('ABC123', '2026-11-20');
 
-        $this->patchJson("/api/cobros/{$id}/anular")->assertOk();
-        $this->patchJson("/api/cobros/{$id}/anular")->assertOk()->assertJsonPath('data.estado', 'anulado');
+        $this->anular($id)->assertOk();
+        $this->anular($id, 'Otro motivo distinto')
+            ->assertOk()
+            ->assertJsonPath('data.estado', 'anulado')
+            ->assertJsonPath('data.anulacion.motivo', self::MOTIVO);
+
+        $this->assertDatabaseCount('anulaciones_cobro', 1);
     }
 
     public function test_no_anula_un_cobro_pagado(): void
     {
         $id = $this->crearCobro('ABC123', '2026-11-20', 'pagado');
 
-        $this->patchJson("/api/cobros/{$id}/anular")->assertConflict();
+        $this->anular($id)->assertConflict();
 
         $this->assertDatabaseHas('cobros', ['id' => $id, 'estado' => 'pagado']);
+        $this->assertDatabaseCount('anulaciones_cobro', 0);
     }
 
     public function test_anular_un_cobro_inexistente_responde_404(): void
     {
-        $this->patchJson('/api/cobros/9999/anular')->assertNotFound();
+        $this->anular(9999)->assertNotFound();
+    }
+
+    public function test_el_operador_consulta_cobros_pero_no_los_anula(): void
+    {
+        $id = $this->crearCobro('ABC123', '2026-11-20');
+        $this->iniciarSesionComo('operador');
+
+        $this->getJson("/api/cobros/{$id}")->assertOk();
+        $this->anular($id)->assertForbidden();
+
+        $this->assertDatabaseHas('cobros', ['id' => $id, 'estado' => 'pendiente']);
+    }
+
+    private function anular(int $cobroId, string $motivo = self::MOTIVO): TestResponse
+    {
+        return $this->patchJson("/api/cobros/{$cobroId}/anular", ['motivo' => $motivo]);
     }
 
     private function crearCobro(string $placa, string $diaOperativo, string $estado = 'pendiente'): int

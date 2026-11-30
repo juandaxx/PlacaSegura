@@ -135,19 +135,28 @@ export interface EventLogEntry {
   readonly motivo: string;
   readonly barrera: 'abierta' | 'cerrada';
 }
+/** Registro de auditoría de una anulación: quién, cuándo y por qué. */
+export interface AnulacionCobro {
+  readonly motivo: string;
+  readonly fecha_hora: string;
+  readonly usuario: { readonly id: number; readonly nombre: string | null };
+}
 export interface ChargeLogEntry extends Cobro {
   readonly id: number;
   readonly sede_id: number;
   readonly diaOperativo: string;
   readonly evento_ingreso_id: number;
   readonly tarifa: { readonly id: number; readonly tipo_vehiculo: string; readonly franja: NombreFranja };
+  readonly anulacion?: AnulacionCobro | null;
 }
 export interface EventFilters { readonly placa?: string; readonly fecha?: string; readonly tipo?: 'ingreso' | 'salida'; }
 export interface ChargeFilters { readonly placa?: string; readonly fecha?: string; readonly estado?: ChargeStatus; }
+/** El backend exige el motivo con este largo (PATCH /api/cobros/{id}/anular). */
+export const LARGO_MOTIVO_ANULACION = { minimo: 5, maximo: 255 } as const;
 export interface EventsAndChargesService {
   events(filters: EventFilters): Observable<EventLogEntry[]>;
   charges(filters: ChargeFilters): Observable<ChargeLogEntry[]>;
-  cancelCharge(id: number): Observable<ChargeLogEntry>;
+  cancelCharge(id: number, motivo: string): Observable<ChargeLogEntry>;
 }
 export interface UsuarioGestion extends Usuario {
   readonly email: string;
@@ -196,6 +205,7 @@ interface CobroApi {
   readonly estado: ChargeStatus;
   readonly evento_ingreso_id: number;
   readonly tarifa: { readonly id: number; readonly tipo_vehiculo: string; readonly franja: NombreFranja };
+  readonly anulacion: AnulacionCobro | null;
 }
 
 function aRegistroCobro(cobro: CobroApi, sedes: ReadonlyMap<number, string>): ChargeLogEntry {
@@ -671,7 +681,8 @@ export class MockEventsAndChargesService implements EventsAndChargesService {
     { id: 801, sede_id: 1, placa: 'ABC123', diaOperativo: '2026-11-29', estado: 'pendiente', valor: 5000, tarifaAplicada: 'diurna', evento_ingreso_id: 501, tarifa: { id: 1, tipo_vehiculo: 'carro', franja: 'diurna' }, sede: 'Sede principal' },
     { id: 802, sede_id: 1, placa: 'DEF456', diaOperativo: '2026-11-29', estado: 'pagado', valor: 7000, tarifaAplicada: 'nocturna', evento_ingreso_id: 498, tarifa: { id: 2, tipo_vehiculo: 'carro', franja: 'nocturna' }, sede: 'Sede principal' },
     { id: 803, sede_id: 1, placa: 'GHI321', diaOperativo: '2026-11-28', estado: 'vencido', valor: 9000, tarifaAplicada: 'diurna', evento_ingreso_id: 477, tarifa: { id: 3, tipo_vehiculo: 'moto', franja: 'diurna' }, sede: 'Sede principal' },
-    { id: 804, sede_id: 1, placa: 'MNO234', diaOperativo: '2026-11-28', estado: 'anulado', valor: 0, tarifaAplicada: 'nocturna', evento_ingreso_id: 466, tarifa: { id: 4, tipo_vehiculo: 'carro', franja: 'nocturna' }, sede: 'Sede principal' },
+    { id: 804, sede_id: 1, placa: 'MNO234', diaOperativo: '2026-11-28', estado: 'anulado', valor: 0, tarifaAplicada: 'nocturna', evento_ingreso_id: 466, tarifa: { id: 4, tipo_vehiculo: 'carro', franja: 'nocturna' }, sede: 'Sede principal',
+      anulacion: { motivo: 'Lectura duplicada de la cámara', fecha_hora: '2026-11-28T21:10:00-05:00', usuario: { id: 1, nombre: 'Administrador de demostración' } } },
   ];
 
   events(filters: EventFilters): Observable<EventLogEntry[]> {
@@ -688,11 +699,16 @@ export class MockEventsAndChargesService implements EventsAndChargesService {
       && (!filters.estado || row.estado === filters.estado)).map(row => ({ ...row, tarifa: { ...row.tarifa } })));
   }
 
-  cancelCharge(id: number): Observable<ChargeLogEntry> {
+  cancelCharge(id: number, motivo: string): Observable<ChargeLogEntry> {
     const charge = this.chargeRows.find(row => row.id === id);
     if (!charge) return throwError(() => new Error('No se encontró el cobro.'));
+    if (charge.estado === 'anulado') return of({ ...charge, tarifa: { ...charge.tarifa } });
     if (charge.estado !== 'pendiente') return throwError(() => new Error('Solo se pueden anular cobros pendientes.'));
-    const updated = { ...charge, estado: 'anulado' as const };
+    const updated: ChargeLogEntry = {
+      ...charge,
+      estado: 'anulado',
+      anulacion: { motivo: motivo.trim(), fecha_hora: new Date().toISOString(), usuario: { id: 1, nombre: 'Administrador de demostración' } },
+    };
     this.chargeRows = this.chargeRows.map(row => row.id === id ? updated : row);
     return of({ ...updated, tarifa: { ...updated.tarifa } });
   }
@@ -721,9 +737,9 @@ export class HttpEventsAndChargesService implements EventsAndChargesService {
     }).pipe(map(({ respuesta, sedes }) => respuesta.data.map(row => aRegistroCobro(row, sedes))));
   }
 
-  cancelCharge(id: number): Observable<ChargeLogEntry> {
+  cancelCharge(id: number, motivo: string): Observable<ChargeLogEntry> {
     return forkJoin({
-      respuesta: this.http.patch<{ data: CobroApi }>(`${this.apiUrl}/cobros/${id}/anular`, {}),
+      respuesta: this.http.patch<{ data: CobroApi }>(`${this.apiUrl}/cobros/${id}/anular`, { motivo: motivo.trim() }),
       sedes: nombresDeSedes(this.http, this.apiUrl),
     }).pipe(map(({ respuesta, sedes }) => aRegistroCobro(respuesta.data, sedes)));
   }

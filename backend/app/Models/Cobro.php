@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Cobro extends Model
 {
@@ -17,4 +18,5 @@ class Cobro extends Model
     public function tarifa(): BelongsTo { return $this->belongsTo(Tarifa::class, 'tarifa_id'); }
     public function eventoIngreso(): BelongsTo { return $this->belongsTo(EventoAcceso::class, 'evento_ingreso_id'); }
     public function pagos(): HasMany { return $this->hasMany(Pago::class, 'cobro_id'); }
+    public function anulacion(): HasOne { return $this->hasOne(AnulacionCobro::class, 'cobro_id'); }
 }

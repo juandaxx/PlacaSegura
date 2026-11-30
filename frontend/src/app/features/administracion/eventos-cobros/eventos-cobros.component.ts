@@ -2,7 +2,7 @@ import { DecimalPipe, TitleCasePipe } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { forkJoin, take } from 'rxjs';
 import { mensajeDeError } from '../../../core/api/api-errors';
-import { AUTH_SERVICE, ChargeLogEntry, EVENTS_AND_CHARGES_SERVICE, EventLogEntry } from '../../../core/api/parking.services';
+import { AUTH_SERVICE, ChargeLogEntry, EVENTS_AND_CHARGES_SERVICE, EventLogEntry, LARGO_MOTIVO_ANULACION } from '../../../core/api/parking.services';
 import { StatusBannerComponent } from '../../../shared/components/status-banner.component';
 
 type ViewTab = 'eventos' | 'cobros';
@@ -90,13 +90,18 @@ type ViewTab = 'eventos' | 'cobros';
                       <td class="whitespace-nowrap px-5 py-3 text-ink">{{ cobro.tarifa.tipo_vehiculo | titlecase }} · {{ cobro.tarifa.franja | titlecase }}</td>
                       <td class="whitespace-nowrap px-5 py-3 text-muted">{{ cobro.sede ?? ('Sede #' + cobro.sede_id) }}</td>
                       <td class="whitespace-nowrap px-5 py-3 font-medium text-ink">{{ formatoDinero(cobro.valor) }}</td>
-                      <td class="px-5 py-3"><span class="rounded-full px-2.5 py-1 text-xs font-semibold" [class.bg-amber-50]="cobro.estado === 'pendiente'" [class.text-amber-800]="cobro.estado === 'pendiente'" [class.bg-emerald-50]="cobro.estado === 'pagado'" [class.text-emerald-800]="cobro.estado === 'pagado'" [class.bg-red-50]="cobro.estado === 'vencido'" [class.text-red-800]="cobro.estado === 'vencido'" [class.bg-slate-100]="cobro.estado === 'anulado'" [class.text-slate-700]="cobro.estado === 'anulado'">{{ cobro.estado | titlecase }}</span></td>
+                      <td class="px-5 py-3">
+                        <span class="rounded-full px-2.5 py-1 text-xs font-semibold" [class.bg-amber-50]="cobro.estado === 'pendiente'" [class.text-amber-800]="cobro.estado === 'pendiente'" [class.bg-emerald-50]="cobro.estado === 'pagado'" [class.text-emerald-800]="cobro.estado === 'pagado'" [class.bg-red-50]="cobro.estado === 'vencido'" [class.text-red-800]="cobro.estado === 'vencido'" [class.bg-slate-100]="cobro.estado === 'anulado'" [class.text-slate-700]="cobro.estado === 'anulado'">{{ cobro.estado | titlecase }}</span>
+                        @if (cobro.anulacion; as anulacion) {
+                          <p class="mt-1.5 max-w-xs text-xs text-ink">Motivo: {{ anulacion.motivo }}</p>
+                          <p class="mt-0.5 text-[11px] text-muted">{{ anulacion.usuario.nombre ?? ('Usuario #' + anulacion.usuario.id) }} · {{ fechaHora(anulacion.fecha_hora) }}</p>
+                        }
+                      </td>
                       @if (puedeAnular()) {
                         <td class="whitespace-nowrap px-5 py-3">
                           @if (cobro.estado === 'pendiente') {
-                            @if (confirmandoAnulacion() === cobro.id) {
-                              <div class="flex items-center gap-2"><button type="button" class="text-xs font-semibold text-red-700 hover:underline" [disabled]="anulando() === cobro.id" (click)="anularCobro(cobro)">{{ anulando() === cobro.id ? 'Anulando…' : 'Confirmar' }}</button><button type="button" class="text-xs text-muted hover:underline" (click)="confirmandoAnulacion.set(null)">Cancelar</button></div>
-                            } @else { <button type="button" class="text-xs font-semibold text-red-700 hover:underline" (click)="confirmandoAnulacion.set(cobro.id)">Anular</button> }
+                            @if (cobroAAnular()?.id === cobro.id) { <span class="text-xs font-semibold text-muted">Indica el motivo abajo</span> }
+                            @else { <button type="button" class="text-xs font-semibold text-red-700 hover:underline" (click)="abrirAnulacion(cobro)">Anular</button> }
                           } @else { <span class="text-xs text-muted">—</span> }
                         </td>
                       }
@@ -108,6 +113,21 @@ type ViewTab = 'eventos' | 'cobros';
           } @else { <p class="p-8 text-center text-sm text-muted">No hay cobros para los filtros seleccionados.</p> }
         }
       </section>
+
+      @if (cobroAAnular(); as cobro) {
+        <article class="rounded-card border border-red-200 bg-surface p-5 shadow-card sm:p-6" aria-live="polite">
+          <h2 class="font-heading text-lg font-semibold text-ink">Anular cobro #{{ cobro.id }}</h2>
+          <p class="mt-1 text-sm text-muted">{{ cobro.placa }} · día operativo {{ cobro.diaOperativo }} · {{ formatoDinero(cobro.valor) }}. El motivo queda registrado con tu usuario, la fecha y la hora.</p>
+          <label for="motivo-anulacion" class="mt-4 block text-sm font-medium text-ink">Motivo de la anulación
+            <textarea id="motivo-anulacion" rows="3" class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 font-normal" [attr.maxlength]="largoMotivo.maximo" [value]="motivoAnulacion()" (input)="motivoAnulacion.set($any($event.target).value)" placeholder="Ej. Cortesía autorizada por la gerencia"></textarea>
+          </label>
+          <p class="mt-1 text-xs" [class.text-muted]="motivoValido()" [class.text-red-700]="!motivoValido()">{{ motivoAnulacion().trim().length }}/{{ largoMotivo.maximo }} caracteres · mínimo {{ largoMotivo.minimo }}</p>
+          <div class="mt-4 flex flex-wrap gap-3">
+            <button type="button" class="rounded-lg bg-red-700 px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50" [disabled]="anulando() || !motivoValido()" (click)="anularCobro()">{{ anulando() ? 'Anulando…' : 'Confirmar anulación' }}</button>
+            <button type="button" class="rounded-lg border border-line px-4 py-2.5 text-sm font-semibold text-ink hover:bg-canvas" [disabled]="anulando()" (click)="cancelarAnulacion()">Cancelar</button>
+          </div>
+        </article>
+      }
 
       @if (eventoSeleccionado(); as evento) {
         <article class="rounded-card border border-line bg-surface p-5 shadow-card sm:p-6" aria-live="polite">
@@ -138,8 +158,11 @@ export class EventosCobrosComponent implements OnInit {
   protected readonly error = signal('');
   protected readonly mensaje = signal('');
   protected readonly puedeAnular = signal(false);
-  protected readonly confirmandoAnulacion = signal<number | null>(null);
-  protected readonly anulando = signal<number | null>(null);
+  protected readonly largoMotivo = LARGO_MOTIVO_ANULACION;
+  /** Cobro con el panel de anulación abierto. */
+  protected readonly cobroAAnular = signal<ChargeLogEntry | null>(null);
+  protected readonly motivoAnulacion = signal('');
+  protected readonly anulando = signal(false);
   protected readonly lecturasManuales = signal(0);
 
   ngOnInit(): void {
@@ -185,19 +208,38 @@ export class EventosCobrosComponent implements OnInit {
     this.eventoSeleccionado.set(this.eventoSeleccionado()?.id === event.id ? null : event);
   }
 
-  protected anularCobro(charge: ChargeLogEntry): void {
-    if (!this.puedeAnular() || charge.estado !== 'pendiente') return;
-    this.anulando.set(charge.id);
+  protected abrirAnulacion(charge: ChargeLogEntry): void {
+    this.cobroAAnular.set(charge);
+    this.motivoAnulacion.set('');
     this.error.set('');
     this.mensaje.set('');
-    this.recordsService.cancelCharge(charge.id).pipe(take(1)).subscribe({
+  }
+
+  protected cancelarAnulacion(): void {
+    this.cobroAAnular.set(null);
+    this.motivoAnulacion.set('');
+  }
+
+  /** Mismo largo que exige el backend. */
+  protected motivoValido(): boolean {
+    const largo = this.motivoAnulacion().trim().length;
+    return largo >= this.largoMotivo.minimo && largo <= this.largoMotivo.maximo;
+  }
+
+  protected anularCobro(): void {
+    const charge = this.cobroAAnular();
+    if (!this.puedeAnular() || !charge || charge.estado !== 'pendiente' || !this.motivoValido()) return;
+    this.anulando.set(true);
+    this.error.set('');
+    this.mensaje.set('');
+    this.recordsService.cancelCharge(charge.id, this.motivoAnulacion().trim()).pipe(take(1)).subscribe({
       next: updated => {
         this.cobros.update(rows => rows.map(row => row.id === updated.id ? updated : row));
-        this.mensaje.set(`El cobro #${updated.id} de ${updated.placa} se anuló.`);
-        this.confirmandoAnulacion.set(null);
-        this.anulando.set(null);
+        this.mensaje.set(`El cobro #${updated.id} de ${updated.placa} se anuló. Motivo: ${updated.anulacion?.motivo ?? this.motivoAnulacion().trim()}`);
+        this.anulando.set(false);
+        this.cancelarAnulacion();
       },
-      error: error => { this.error.set(mensajeDeError(error, 'No se pudo anular el cobro. Solo se pueden anular cobros pendientes.')); this.anulando.set(null); this.confirmandoAnulacion.set(null); },
+      error: error => { this.error.set(mensajeDeError(error, 'No se pudo anular el cobro. Solo se pueden anular cobros pendientes.')); this.anulando.set(false); },
     });
   }
 

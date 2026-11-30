@@ -21,6 +21,8 @@ final class Cobro
         public readonly EstadoCobro $estado,
         public readonly int $eventoIngresoId,
         public readonly Tarifa $tarifa,
+        /** Quien lo anulo, cuando y por que; null si no esta anulado. */
+        public readonly ?Anulacion $anulacion = null,
     ) {}
 
     /**
@@ -42,6 +44,22 @@ final class Cobro
             $estado,
             $this->eventoIngresoId,
             $this->tarifa,
+            $this->anulacion,
+        );
+    }
+
+    public function anuladoCon(Anulacion $anulacion): self
+    {
+        return new self(
+            $this->id,
+            $this->sedeId,
+            $this->placa,
+            $this->diaOperativo,
+            $this->valor,
+            EstadoCobro::Anulado,
+            $this->eventoIngresoId,
+            $this->tarifa,
+            $anulacion,
         );
     }
 }

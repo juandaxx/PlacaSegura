@@ -36,6 +36,15 @@ class CobroResource extends JsonResource
                 'tipo_vehiculo' => $cobro->tarifa->tipoVehiculo,
                 'franja' => $cobro->tarifa->franja->value,
             ],
+            // Registro de auditoria de la anulacion; null si el cobro no esta anulado.
+            'anulacion' => $cobro->anulacion === null ? null : [
+                'motivo' => $cobro->anulacion->motivo,
+                'fecha_hora' => $cobro->anulacion->fechaHora->format(DATE_ATOM),
+                'usuario' => [
+                    'id' => $cobro->anulacion->usuarioId,
+                    'nombre' => $cobro->anulacion->usuarioNombre,
+                ],
+            ],
         ];
     }
 }

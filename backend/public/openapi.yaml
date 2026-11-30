@@ -1034,16 +1034,41 @@ paths:
       description: |
         **Rol:** administrador.
 
-        Solo se anula un cobro pendiente. Anular un cobro que ya está anulado lo devuelve sin cambios.
+        Solo se anula un cobro pendiente y el motivo es obligatorio. Queda un registro de auditoría con
+        el motivo, el usuario de la sesión y la fecha y hora, que se devuelve en `anulacion`.
+
+        Anular un cobro que ya está anulado lo devuelve sin cambios y conserva el motivo original.
       parameters:
         - $ref: '#/components/parameters/IdCobro'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnularCobro'
+            example:
+              motivo: Cortesía autorizada por la gerencia
       responses:
         '200':
-          description: El cobro anulado.
+          description: El cobro anulado, con el registro de la anulación.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/RespuestaCobro'
+              example:
+                data:
+                  id: 41
+                  sede_id: 1
+                  placa: ABC123
+                  dia_operativo: '2026-11-20'
+                  valor: 5000
+                  estado: anulado
+                  evento_ingreso_id: 120
+                  tarifa: { id: 3, tipo_vehiculo: carro, franja: diurna }
+                  anulacion:
+                    motivo: Cortesía autorizada por la gerencia
+                    fecha_hora: '2026-11-20T10:30:00-05:00'
+                    usuario: { id: 1, nombre: Administrador de prueba }
         '401':
           $ref: '#/components/responses/NoAutenticado'
         '403':
@@ -1064,6 +1089,16 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 message: El cobro 41 está pagado; solo se puede anular un cobro pendiente.
+        '422':
+          description: "Falta el motivo o no tiene entre 5 y 255 caracteres."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorValidacion'
+              example:
+                message: "Indica el motivo de la anulación."
+                errors:
+                  "motivo": ["Indica el motivo de la anulación."]
 
   /cobros/{id}/pagos:
     post:
@@ -1996,6 +2031,39 @@ components:
               example: carro
             franja:
               $ref: '#/components/schemas/Franja'
+        anulacion:
+          type: object
+          nullable: true
+          description: Registro de auditoría de la anulación; null si el cobro no está anulado.
+          properties:
+            motivo:
+              type: string
+              example: Cortesía autorizada por la gerencia
+            fecha_hora:
+              type: string
+              format: date-time
+              example: '2026-11-20T10:30:00-05:00'
+            usuario:
+              type: object
+              description: Usuario que anuló el cobro.
+              properties:
+                id:
+                  type: integer
+                  example: 1
+                nombre:
+                  type: string
+                  example: Administrador de prueba
+
+    AnularCobro:
+      type: object
+      required: [motivo]
+      properties:
+        motivo:
+          type: string
+          minLength: 5
+          maxLength: 255
+          description: Por qué se anula; queda en el registro de auditoría. Se quitan los espacios de los extremos.
+          example: Cortesía autorizada por la gerencia
 
     RespuestaCobro:
       type: object

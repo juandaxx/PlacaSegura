@@ -6,10 +6,12 @@ use App\Application\UseCases\AnularCobro;
 use App\Domain\Cobro\AnulacionRechazada;
 use App\Domain\Contracts\ConsultaCobros;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\AnularCobroRequest;
 use App\Http\Requests\ListarCobrosRequest;
 use App\Http\Resources\CobroResource;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Endpoints de cobros (F-03 y F-09). Los cobros se generan en el ingreso;
@@ -36,15 +38,24 @@ class CobroController extends Controller
     }
 
     /**
-     * PATCH /api/cobros/{id}/anular (administrador)
+     * PATCH /api/cobros/{id}/anular (administrador) con {"motivo": "..."}
      *
-     * 200 con el cobro anulado, tambien si ya lo estaba; 409 si ya se pago o vencio.
+     * 200 con el cobro anulado y su registro (quien, cuando y por que), tambien si ya lo
+     * estaba; 409 si ya se pago o vencio. Queda a nombre del usuario de la sesion.
      */
-    public function anular(int $cobro, AnularCobro $anularCobro): JsonResponse
+    public function anular(int $cobro, AnularCobroRequest $request, AnularCobro $anularCobro): JsonResponse
     {
         try {
-            $anulado = $anularCobro->ejecutar($cobro);
+            $anulado = $anularCobro->ejecutar(
+                cobroId: $cobro,
+                usuarioId: (int) $request->user()->getAuthIdentifier(),
+                motivo: $request->motivo(),
+            );
         } catch (AnulacionRechazada $rechazo) {
+            if ($rechazo->motivo === AnulacionRechazada::SIN_MOTIVO) {
+                throw ValidationException::withMessages(['motivo' => $rechazo->getMessage()]);
+            }
+
             $estado = $rechazo->motivo === AnulacionRechazada::COBRO_NO_ENCONTRADO ? 404 : 409;
 
             return response()->json(['message' => $rechazo->getMessage()], $estado);
