@@ -25,19 +25,31 @@ async function renderizar(): Promise<ComponentFixture<SalidaComponent>> {
   return fixture;
 }
 
-async function consultar(fixture: ComponentFixture<SalidaComponent>, placa: string): Promise<HTMLElement> {
+/** Lectura del OCR con confianza alta. */
+async function leerConCamara(fixture: ComponentFixture<SalidaComponent>, placa: string): Promise<void> {
   const camera = fixture.debugElement.query(By.directive(CameraPanelComponent)).componentInstance as CameraPanelComponent;
   camera.plateRead.emit({ placa, confianza: 0.95 });
   await estabilizar(fixture);
+}
 
-  const element = fixture.nativeElement as HTMLElement;
-  const input = element.querySelector<HTMLInputElement>('#placa-salida')!;
+/** El operador escribe o corrige la placa en el campo. */
+async function escribirPlaca(fixture: ComponentFixture<SalidaComponent>, placa: string): Promise<void> {
+  const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('#placa-salida')!;
   input.value = placa;
   input.dispatchEvent(new Event('input'));
   await estabilizar(fixture);
+}
+
+async function enviarConsulta(fixture: ComponentFixture<SalidaComponent>): Promise<HTMLElement> {
+  const element = fixture.nativeElement as HTMLElement;
   element.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await estabilizar(fixture);
   return element;
+}
+
+async function consultar(fixture: ComponentFixture<SalidaComponent>, placa: string): Promise<HTMLElement> {
+  await leerConCamara(fixture, placa);
+  return enviarConsulta(fixture);
 }
 
 async function procesarSalida(fixture: ComponentFixture<SalidaComponent>): Promise<void> {
@@ -69,6 +81,28 @@ describe('SalidaComponent', () => {
     await procesarSalida(fixture);
     expect(element.textContent).toContain('Barrera cerrada: cobro pendiente');
     expect(element.textContent).toContain('Procesar salida');
+  });
+
+  it('si el operador corrige la placa leída, la salida queda como lectura manual', async () => {
+    const fixture = await renderizar();
+
+    await leerConCamara(fixture, 'ABC128');
+    await escribirPlaca(fixture, 'ABC123');
+    const element = await enviarConsulta(fixture);
+    expect(element.textContent).toContain('Placa escrita a mano');
+
+    await procesarSalida(fixture);
+    expect(element.textContent).toContain('Validación manual requerida');
+  });
+
+  it('al cambiar la placa descarta la consulta de la placa anterior', async () => {
+    const fixture = await renderizar();
+
+    const element = await consultar(fixture, 'ABC123');
+    expect(element.textContent).toContain('Detalle del vehículo');
+
+    await escribirPlaca(fixture, 'XYZ987');
+    expect(element.textContent).not.toContain('Detalle del vehículo');
   });
 
   it('avisa cuando la placa no tiene un ingreso activo', async () => {
