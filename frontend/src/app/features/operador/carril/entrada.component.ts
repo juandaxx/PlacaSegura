@@ -47,9 +47,10 @@ import { PlateRead } from '../../../shared/services/plate-ocr.service';
                 </select>
               </label>
               <label class="block text-sm font-medium text-ink">Placa
-                <input class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 uppercase" [value]="placa()" (input)="placa.set($any($event.target).value.toUpperCase())" placeholder="ABC123 o ABC12D" maxlength="6" autocomplete="off" required />
+                <input class="mt-1 w-full rounded-lg border border-line bg-white px-3 py-2 uppercase" [value]="placa()" (input)="escribirPlaca($event)" placeholder="ABC123 o ABC12D" maxlength="6" autocomplete="off" required />
               </label>
-              @if (lecturaHecha()) { <p class="text-sm text-muted">Confianza OCR: {{ (confianza() * 100) | number:'1.0-0' }}%. La placa sigue siendo editable.</p> }
+              @if (lecturaHecha()) { <p class="text-sm text-muted">Confianza OCR: {{ (confianza() * 100) | number:'1.0-0' }}%. Si la corriges, se registrará como lectura manual.</p> }
+              @else if (placa()) { <p class="text-sm text-muted">Placa escrita a mano: se registrará como lectura manual.</p> }
               <button class="w-full rounded-lg bg-primary px-4 py-3 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50" type="submit" [disabled]="procesando() || !carriles().length || !isValidPlate()">
                 {{ procesando() ? 'Procesando…' : 'Procesar ingreso' }}
               </button>
@@ -142,6 +143,13 @@ export class EntradaComponent implements OnInit {
     this.placa.set(read.placa);
     this.confianza.set(read.confianza);
     this.lecturaHecha.set(true);
+  }
+
+  /** Lo que escribe o corrige el operador ya no es la lectura del OCR: va con confianza 0 y queda como lectura manual (F-06). */
+  protected escribirPlaca(event: Event): void {
+    this.placa.set((event.target as HTMLInputElement).value.toUpperCase());
+    this.confianza.set(0);
+    this.lecturaHecha.set(false);
   }
 
   protected cambiarSede(event: Event): void {
