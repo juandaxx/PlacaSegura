@@ -79,6 +79,8 @@ export class CameraPanelComponent implements AfterViewInit, OnDestroy {
     try {
       await this.source.start(video);
       this.state.set('live');
+      // Carga el OCR mientras el operador ubica la placa, para que la primera lectura no espere la descarga.
+      this.ocr.preparar();
     } catch (error) {
       this.state.set(error instanceof DOMException && error.name === 'NotAllowedError' ? 'denied' : 'unavailable');
     }
@@ -95,7 +97,7 @@ export class CameraPanelComponent implements AfterViewInit, OnDestroy {
       if (read) this.plateRead.emit(read);
       else this.ocrError.set('No se detectó una placa legible. Centra la placa y vuelve a intentar.');
     } catch {
-      this.ocrError.set('No se pudo iniciar el OCR local. Revisa la conexión de cámara e inténtalo otra vez.');
+      this.ocrError.set('No se pudo usar el OCR. Inténtalo otra vez o escribe la placa.');
     } finally {
       this.leyendo.set(false);
     }

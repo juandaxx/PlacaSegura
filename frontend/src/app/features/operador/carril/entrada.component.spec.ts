@@ -48,7 +48,46 @@ async function procesarIngreso(fixture: ComponentFixture<EntradaComponent>, conf
   await estabilizar(fixture);
 }
 
+/** Carril que guarda las lecturas que recibe. */
+class CarrilQueRegistra extends MockLaneService {
+  readonly lecturas: EntryReading[] = [];
+
+  override registerEntry(reading: EntryReading): Observable<EntryResult> {
+    this.lecturas.push(reading);
+    return super.registerEntry(reading);
+  }
+}
+
 describe('EntradaComponent', () => {
+  it('si el operador corrige la placa leída, la envía con confianza 0 (lectura manual)', async () => {
+    const carril = new CarrilQueRegistra();
+    const fixture = await renderizar(carril);
+    const element = fixture.nativeElement as HTMLElement;
+
+    const camera = fixture.debugElement.query(By.directive(CameraPanelComponent)).componentInstance as CameraPanelComponent;
+    camera.plateRead.emit({ placa: 'ABC128', confianza: 0.95 });
+    await estabilizar(fixture);
+    const input = element.querySelector<HTMLInputElement>('input[placeholder="ABC123 o ABC12D"]')!;
+    input.value = 'abc123';
+    input.dispatchEvent(new Event('input'));
+    await estabilizar(fixture);
+    expect(element.textContent).toContain('Placa escrita a mano');
+
+    element.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await estabilizar(fixture);
+
+    expect(carril.lecturas).toEqual([expect.objectContaining({ placa: 'ABC123', confianza: 0 })]);
+  });
+
+  it('envía la confianza del OCR cuando la placa no se corrige', async () => {
+    const carril = new CarrilQueRegistra();
+    const fixture = await renderizar(carril);
+
+    await procesarIngreso(fixture, 0.87);
+
+    expect(carril.lecturas).toEqual([expect.objectContaining({ placa: 'ABC123', confianza: 0.87 })]);
+  });
+
   it('registra la lectura simulada y muestra la barrera abierta', async () => {
     const fixture = await renderizar(new MockLaneService());
 
